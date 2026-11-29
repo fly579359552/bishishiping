@@ -58,7 +58,7 @@ export async function stopListening(): Promise<void> {
 }
 
 export function toggleListening(): void {
-  if (useTranscriptionStore.getState().isTranscribing) void stopListening()
+  if (listeningStartPending || useTranscriptionStore.getState().isTranscribing) void stopListening()
   else void startListening()
 }
 

@@ -586,3 +586,42 @@ test('question-type hotkey requests listening on the same transition but leaves 
     f.close()
   }
 })
+
+test('entering speaking by dropdown or first hotkey starts ASR for audio-only topics', async () => {
+  for (const viaHotkey of [false, true]) {
+    const f = fixture()
+    try {
+      f.end()
+      if (viaHotkey) f.invoke('conversation:toggle-question-type', speakingPrompt)
+      else {
+        f.api.setListeningQuestionMode(true)
+        f.api.setAudioQuestionType('speaking', speakingPrompt)
+      }
+      assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+      f.sentence('Describe a person who taught you something important.')
+      await settle()
+      assert.equal(f.calls.at(-1).messages[0].content.length, 1)
+      assert.match(f.calls.at(-1).messages[0].content[0].text, /taught you something important/)
+      assert.match(f.calls.at(-1).systemPrompt, /完整英文回答/)
+    } finally {
+      f.close()
+    }
+  }
+})
+
+test('reenabling a selected speaking type resumes listening once', () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.api.setListeningQuestionMode(false)
+    f.end()
+    f.api.setListeningQuestionMode(true)
+    assert.equal(f.snapshot().question.type, 'speaking')
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+    f.api.setListeningQuestionMode(true)
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+  } finally {
+    f.close()
+  }
+})

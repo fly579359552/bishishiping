@@ -116,6 +116,29 @@ test('stopping while audio capture is opening prevents a late listening start', 
   }
 })
 
+test('the listening toggle cancels an automatic start while capture is still opening', async () => {
+  const f = fixture()
+  try {
+    let finish
+    f.capture(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const first = f.api.startListening()
+    f.api.toggleListening()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(f.calls.stopASR, 1)
+    finish()
+    await first
+    assert.equal(f.calls.startASR, 0)
+    assert.equal(f.transcription.isTranscribing, false)
+  } finally {
+    f.close()
+  }
+})
+
 test('stopping during an ASR start leaves the recorder stopped after its response', async () => {
   const f = fixture()
   try {

@@ -486,6 +486,9 @@ export function setListeningQuestionMode(enabled: boolean) {
   clearConversation()
   question.enabled = enabled
   publishQuestion()
+  if (enabled && question.type === 'speaking' && !isTranscriptionRunning('conversation')) {
+    send('conversation-start-listening')
+  }
 }
 
 export function setAudioQuestionType(type: AudioQuestionType, systemPrompt = '') {
@@ -494,7 +497,7 @@ export function setAudioQuestionType(type: AudioQuestionType, systemPrompt = '')
   question.type = type
   speakingSystemPrompt = type === 'speaking' ? systemPrompt : ''
   publishQuestion()
-  if (type === 'listening' && !isTranscriptionRunning('conversation')) {
+  if (!isTranscriptionRunning('conversation')) {
     send('conversation-start-listening')
   }
   if (question.enabled && settings.conversationHintMode === 'auto') requestListeningAnswer('auto')

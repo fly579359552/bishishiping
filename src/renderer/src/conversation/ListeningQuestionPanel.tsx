@@ -100,7 +100,7 @@ export function ListeningQuestionPanel() {
           )}
           <p>
             {question.type === 'speaking'
-              ? '听完话题或截取话题后，生成准备提纲与约两分钟的英文参考回答。'
+              ? '切换后自动监听读出的题目，也可截取话题；结合题目生成准备提纲与约两分钟的英文参考回答。'
               : question.image
                 ? '题目已就绪。'
                 : '先截取题干和选项，再开始播放本题音频。'}
