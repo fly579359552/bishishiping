@@ -20,6 +20,9 @@ export function ListeningQuestionPanel() {
     (state) => state.apiProfiles.find((profile) => profile.id === state.screenshotProfileId)?.model
   )
   const captureKey = useShortcutsStore((state) => state.shortcuts.captureListeningQuestion?.key)
+  const toggleTypeKey = useShortcutsStore((state) => state.shortcuts.toggleAudioQuestionType?.key)
+  const nextQuestionKey = useShortcutsStore((state) => state.shortcuts.nextAudioQuestion?.key)
+  const hideShortcutHints = useSettingsStore((state) => state.hideShortcutHints)
 
   return (
     <section className="shrink-0 border-b border-app-border px-3 py-2 text-xs">
@@ -50,6 +53,9 @@ export function ListeningQuestionPanel() {
                 <SelectItem value="speaking">口语陈述</SelectItem>
               </SelectContent>
             </Select>
+            {!hideShortcutHints && toggleTypeKey && (
+              <ShortcutRenderer shortcut={toggleTypeKey} className="text-xs" />
+            )}
             <button
               className="flex cursor-pointer items-center gap-1 disabled:opacity-50"
               disabled={question.capturing}
@@ -73,6 +79,9 @@ export function ListeningQuestionPanel() {
               onClick={() => void window.api.nextListeningQuestion()}
             >
               下一题
+              {!hideShortcutHints && nextQuestionKey && (
+                <ShortcutRenderer shortcut={nextQuestionKey} className="ml-1 text-xs" />
+              )}
             </button>
             <span className="text-app-muted-fg">
               截图模型{model ? ` · ${model}` : ' · 请先在设置中配置'}

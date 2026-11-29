@@ -71,6 +71,8 @@ const getShortcutDescription = (action: string) => {
     pickCaptureRegion: '设置截图区域（之后只截这块）',
     generateHint: '立即出提示（没有新内容时换个说法重出）',
     captureListeningQuestion: '截取听力题目（需在对话页开启听力题作答）',
+    toggleAudioQuestionType: '切换听力选择题 / 口语陈述（未开启时开启口语题）',
+    nextAudioQuestion: '下一道音频题（清空旧题，监听继续，窗口隐藏时也可使用）',
     toggleHintMode: '切换自动/手动出提示',
     stopSolutionStream: '停止生成（解答或提示）',
     previousApiProfile: '当前模式切换到上一个 AI 配置',

@@ -180,6 +180,16 @@ export function CustomShortcuts() {
         <div className="space-y-2">
           <h3 className="text-sm text-gray-500">对话模式</h3>
           <Shortcut
+            label="切换听力/口语题型"
+            description="听力选择题与口语陈述之间切换；未开启时直接开启口语题，窗口隐藏时也可使用"
+            shortcut="toggleAudioQuestionType"
+          />
+          <Shortcut
+            label="下一道音频题"
+            description="清空旧题并进入新题，监听继续；有截图时自动截取新题"
+            shortcut="nextAudioQuestion"
+          />
+          <Shortcut
             label="截取听力题目"
             description="开启听力题作答后，截取当前题干与选项，结合本题转录作答"
             shortcut="captureListeningQuestion"

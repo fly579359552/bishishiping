@@ -105,6 +105,16 @@ const defaultShortcuts: Record<string, Omit<Shortcut, 'defaultKey'>> = {
     key: '',
     category: 'Conversation'
   },
+  toggleAudioQuestionType: {
+    action: 'toggleAudioQuestionType',
+    key: `${platformAlt}+Shift+Y`,
+    category: 'Conversation'
+  },
+  nextAudioQuestion: {
+    action: 'nextAudioQuestion',
+    key: `${platformAlt}+Shift+Enter`,
+    category: 'Conversation'
+  },
   toggleHintMode: {
     action: 'toggleHintMode',
     key: `${platformAlt}+Shift+G`,

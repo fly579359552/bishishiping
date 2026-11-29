@@ -492,3 +492,65 @@ test('next audio-only speaking question keeps listening and waits for the new to
     f.close()
   }
 })
+
+test('question-type hotkey enables oral tasks from ordinary conversation and preserves listening', async () => {
+  const f = fixture()
+  try {
+    f.sentence('Earlier ordinary conversation.')
+    await settle()
+    const type = f.invoke('conversation:toggle-question-type', speakingPrompt)
+    assert.equal(type, 'speaking')
+    assert.equal(f.snapshot().question.enabled, true)
+    assert.equal(f.snapshot().utterances.length, 0)
+    assert.equal(f.snapshot().listening, true)
+    f.sentence('Describe a city you enjoyed visiting.')
+    await settle()
+    assert.match(f.calls.at(-1).systemPrompt, /完整英文回答/)
+  } finally {
+    f.close()
+  }
+})
+
+test('question-type hotkey toggles using main state and keeps the current question input', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.sentence('Describe your favourite train journey.')
+    await settle()
+    assert.equal(f.invoke('conversation:toggle-question-type', speakingPrompt), 'speaking')
+    await settle()
+    assert.match(f.calls.at(-1).systemPrompt, /完整英文回答/)
+    assert.match(f.calls.at(-1).messages[0].content[1].text, /favourite train journey/)
+    assert.equal(f.invoke('conversation:toggle-question-type', speakingPrompt), 'listening')
+    await settle()
+    assert.equal(f.snapshot().question.image, 'question-image')
+    assert.equal(f.snapshot().utterances.length, 1)
+    assert.equal(f.calls.at(-1).systemPrompt, undefined)
+    assert(
+      f.events.some(
+        ([name, message]) =>
+          name === 'conversation-notice' && message.includes('已切换到听力选择题')
+      )
+    )
+  } finally {
+    f.close()
+  }
+})
+
+test('manual question-type hotkey waits for the generate action', async () => {
+  const f = fixture()
+  try {
+    f.settings.conversationHintMode = 'manual'
+    f.api.setListeningQuestionMode(true)
+    f.sentence('Describe a skill you would like to learn.')
+    f.invoke('conversation:toggle-question-type', speakingPrompt)
+    assert.equal(f.calls.length, 0)
+    f.api.requestHint()
+    await settle()
+    assert.match(f.calls[0].systemPrompt, /220–260/)
+    assert.match(f.calls[0].messages[0].content[0].text, /skill you would like to learn/)
+  } finally {
+    f.close()
+  }
+})

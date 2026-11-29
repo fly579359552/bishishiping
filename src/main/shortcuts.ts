@@ -29,7 +29,13 @@ import { settings, getModeProfile, onSettingsChanged } from './settings'
 import { getTranscriptionText, clearTranscriptionText } from './transcription'
 import { consumeStream, extractErrorMessage, isImageInputRefused } from './stream'
 import type { StreamChunk } from './stream'
-import { requestHint, stopHints, clearConversation, captureListeningQuestion } from './conversation'
+import {
+  requestHint,
+  stopHints,
+  clearConversation,
+  captureListeningQuestion,
+  nextAudioQuestion
+} from './conversation'
 import {
   hasMobileViewers,
   markMobileDirty,
@@ -705,6 +711,14 @@ export function watchMainWindowFocus(window: BrowserWindow): void {
 }
 
 const callbacks: Record<string, () => void> = {
+  toggleAudioQuestionType: () => {
+    const mainWindow = global.mainWindow
+    if (!mainWindow || mainWindow.isDestroyed() || !state.inConversationPage) return
+    mainWindow.webContents.send('toggle-audio-question-type')
+  },
+  nextAudioQuestion: () => {
+    if (state.inConversationPage) void nextAudioQuestion()
+  },
   captureListeningQuestion: () => {
     if (state.inConversationPage) void captureListeningQuestion()
   },
@@ -994,6 +1008,8 @@ const SHORTCUT_SCOPES: Record<
   pickCaptureRegion: { page: 'any' },
   generateHint: { page: 'conversation' },
   captureListeningQuestion: { page: 'conversation' },
+  toggleAudioQuestionType: { page: 'conversation', hidden: true },
+  nextAudioQuestion: { page: 'conversation', hidden: true },
   toggleHintMode: { page: 'conversation' },
   stopSolutionStream: { page: 'any' },
   previousApiProfile: { page: 'mode' },

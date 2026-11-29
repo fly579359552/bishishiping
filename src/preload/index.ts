@@ -373,6 +373,11 @@ const api = {
     ipcRenderer.invoke('conversation:set-question-mode', enabled),
   setAudioQuestionType: (type: AudioQuestionType, systemPrompt: string) =>
     ipcRenderer.invoke('conversation:set-question-type', type, systemPrompt),
+  toggleAudioQuestionType: (systemPrompt: string) =>
+    ipcRenderer.invoke(
+      'conversation:toggle-question-type',
+      systemPrompt
+    ) as Promise<AudioQuestionType>,
   captureListeningQuestion: (region = false) =>
     ipcRenderer.invoke('conversation:capture-question', region),
   nextListeningQuestion: () => ipcRenderer.invoke('conversation:next-question'),
@@ -405,6 +410,9 @@ const api = {
   onToggleHintMode: (callback: () => void) => {
     ipcRenderer.on('toggle-hint-mode', () => callback())
   },
+  onToggleAudioQuestionType: (callback: () => void) => {
+    ipcRenderer.on('toggle-audio-question-type', () => callback())
+  },
   removeConversationListeners: () => {
     for (const channel of [
       'conversation-utterance',
@@ -414,7 +422,8 @@ const api = {
       'conversation-cleared',
       'conversation-question',
       'conversation-notice',
-      'toggle-hint-mode'
+      'toggle-hint-mode',
+      'toggle-audio-question-type'
     ]) {
       ipcRenderer.removeAllListeners(channel)
     }

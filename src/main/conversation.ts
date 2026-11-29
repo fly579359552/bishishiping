@@ -497,6 +497,21 @@ export function setAudioQuestionType(type: AudioQuestionType, systemPrompt = '')
   if (question.enabled && settings.conversationHintMode === 'auto') requestListeningAnswer('auto')
 }
 
+export function toggleAudioQuestionType(systemPrompt: string): AudioQuestionType {
+  const type = !question.enabled || question.type === 'listening' ? 'speaking' : 'listening'
+  if (!question.enabled) setListeningQuestionMode(true)
+  setAudioQuestionType(type, systemPrompt)
+  send('conversation-notice', type === 'speaking' ? '已切换到口语陈述' : '已切换到听力选择题')
+  return type
+}
+
+export function nextAudioQuestion(): Promise<void> | undefined {
+  if (!question.enabled) return
+  const captureNext = question.type === 'listening' || question.image !== null
+  clearConversation()
+  return captureNext ? captureListeningQuestion() : undefined
+}
+
 /** A final sentence may have arrived while capture temporarily deferred automatic answers. */
 function resumeListeningAnswer() {
   const pending = questionTranscriptRevision > answeredQuestionRevision
@@ -610,9 +625,7 @@ ipcMain.handle('conversation:set-question-type', (_event, type: unknown, systemP
     setAudioQuestionType(type, typeof systemPrompt === 'string' ? systemPrompt : '')
   }
 })
-ipcMain.handle('conversation:next-question', () => {
-  if (!question.enabled) return
-  const captureNext = question.type === 'listening' || question.image !== null
-  clearConversation()
-  return captureNext ? captureListeningQuestion() : undefined
+ipcMain.handle('conversation:toggle-question-type', (_event, systemPrompt: unknown) => {
+  return toggleAudioQuestionType(typeof systemPrompt === 'string' ? systemPrompt : '')
 })
+ipcMain.handle('conversation:next-question', () => nextAudioQuestion())
