@@ -413,6 +413,9 @@ const api = {
   onToggleAudioQuestionType: (callback: () => void) => {
     ipcRenderer.on('toggle-audio-question-type', () => callback())
   },
+  onStartConversationListening: (callback: () => void) => {
+    ipcRenderer.on('conversation-start-listening', () => callback())
+  },
   removeConversationListeners: () => {
     for (const channel of [
       'conversation-utterance',
@@ -423,7 +426,8 @@ const api = {
       'conversation-question',
       'conversation-notice',
       'toggle-hint-mode',
-      'toggle-audio-question-type'
+      'toggle-audio-question-type',
+      'conversation-start-listening'
     ]) {
       ipcRenderer.removeAllListeners(channel)
     }

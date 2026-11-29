@@ -10,7 +10,7 @@ import { PrerequisitesChecker } from '@/coder/PrerequisitesChecker'
 import { TranscriptPanel } from './TranscriptPanel'
 import { HintPanel } from './HintPanel'
 import { ConversationStatusBar } from './ConversationStatusBar'
-import { toggleHintMode, toggleListening } from './listening'
+import { startListening, toggleHintMode, toggleListening } from './listening'
 import { ListeningQuestionPanel } from './ListeningQuestionPanel'
 import speakingTaskPrompt from '@/lib/store/prompts/speaking-task.md?raw'
 
@@ -88,6 +88,7 @@ function useConversationEvents() {
     window.api.onToggleAudioQuestionType(() => {
       void window.api.toggleAudioQuestionType(speakingTaskPrompt)
     })
+    window.api.onStartConversationListening(() => void startListening())
 
     return () => {
       if (frameHandle.current !== null) window.cancelAnimationFrame(frameHandle.current)

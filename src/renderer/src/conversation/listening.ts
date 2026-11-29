@@ -4,6 +4,9 @@ import { useTranscriptionStore } from '@/lib/store/transcription'
 import { useConversationStore } from '@/lib/store/conversation'
 import { describeCaptureError, startAudioCapture, stopAudioCapture } from '@/lib/audio-capture'
 
+let listeningStartPending = false
+let listeningGeneration = 0
+
 /**
  * Listening to the other side: the audio is captured here and recognised in
  * main (`purpose: 'conversation'`), which turns each sentence into the
@@ -11,28 +14,44 @@ import { describeCaptureError, startAudioCapture, stopAudioCapture } from '@/lib
  * adjusting something mid-call does not drop what is being said.
  */
 export async function startListening(): Promise<void> {
+  if (listeningStartPending || useTranscriptionStore.getState().isTranscribing) return
   const { dashscopeApiKey, conversationSilenceMs } = useSettingsStore.getState()
   const { setErrorMessage } = useConversationStore.getState()
   if (!dashscopeApiKey) {
     setErrorMessage('请先在「设置 → 语音」填写百炼平台 API Key，才能识别对方说话')
     return
   }
+  listeningStartPending = true
+  const generation = ++listeningGeneration
   try {
     await startAudioCapture()
+    if (generation !== listeningGeneration) {
+      stopAudioCapture()
+      return
+    }
     await window.api.startTranscription(dashscopeApiKey, {
       purpose: 'conversation',
       maxSentenceSilence: conversationSilenceMs
     })
+    if (generation !== listeningGeneration) {
+      stopAudioCapture()
+      await window.api.stopTranscription()
+      return
+    }
     useTranscriptionStore.getState().setIsTranscribing(true)
     setErrorMessage(null)
   } catch (err) {
+    if (generation !== listeningGeneration) return
     console.error('Failed to start listening:', err)
     stopAudioCapture()
     setErrorMessage(describeCaptureError('启动语音识别失败', err))
+  } finally {
+    listeningStartPending = false
   }
 }
 
 export async function stopListening(): Promise<void> {
+  ++listeningGeneration
   stopAudioCapture()
   await window.api.stopTranscription()
   useTranscriptionStore.getState().setIsTranscribing(false)

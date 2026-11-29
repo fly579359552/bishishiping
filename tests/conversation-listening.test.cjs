@@ -554,3 +554,35 @@ test('manual question-type hotkey waits for the generate action', async () => {
     f.close()
   }
 })
+
+test('switching from speaking to listening requests capture when transcription is stopped', () => {
+  const f = fixture()
+  try {
+    f.settings.conversationHintMode = 'manual'
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.end()
+    f.api.setAudioQuestionType('listening')
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+    f.api.setAudioQuestionType('listening')
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+  } finally {
+    f.close()
+  }
+})
+
+test('question-type hotkey requests listening on the same transition but leaves active ASR running', () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.invoke('conversation:toggle-question-type', speakingPrompt)
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 0)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.end()
+    f.invoke('conversation:toggle-question-type', speakingPrompt)
+    assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+  } finally {
+    f.close()
+  }
+})

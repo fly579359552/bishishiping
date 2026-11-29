@@ -494,6 +494,9 @@ export function setAudioQuestionType(type: AudioQuestionType, systemPrompt = '')
   question.type = type
   speakingSystemPrompt = type === 'speaking' ? systemPrompt : ''
   publishQuestion()
+  if (type === 'listening' && !isTranscriptionRunning('conversation')) {
+    send('conversation-start-listening')
+  }
   if (question.enabled && settings.conversationHintMode === 'auto') requestListeningAnswer('auto')
 }
 
