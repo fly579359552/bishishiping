@@ -7,6 +7,7 @@ import { saveConversation, saveConversationSync } from './save-conversation'
 import { consumeStream, extractErrorMessage } from './stream'
 import { isTranscriptionRunning, onConversationSentence, onTranscriptionEnd } from './transcription'
 import { markMobileDirty, registerMobileSource } from './mobile-sync'
+import { isSpeakingCue } from '../shared/speaking-cues'
 import {
   countMeaningfulChars,
   type ConversationSnapshot,
@@ -69,6 +70,8 @@ let question: ListeningQuestion = {
 let captureGeneration = 0
 let questionTranscriptRevision = 0
 let answeredQuestionRevision = 0
+let questionFromId = 1
+let answeredSpeakingTranscript = ''
 let speakingSystemPrompt = ''
 /** Discard the rest of a sentence already in progress when the user changes questions. */
 let discardSentence = false
@@ -191,6 +194,8 @@ function handleSentence(text: string, final: boolean) {
  * and written again once they finish (see `onSentenceFinished`).
  */
 function onSentenceGrowing(utterance: Utterance) {
+  // Oral answers are independent messages; later speech must not withdraw an earlier answer.
+  if (question.enabled && question.type === 'speaking') return
   if (settings.conversationHintMode !== 'auto') return
   if (countMeaningfulChars(utterance.text) < minChars()) return
   for (const card of hints) {
@@ -206,6 +211,7 @@ function onSentenceGrowing(utterance: Utterance) {
 
 function onSentenceFinished(utterance: Utterance) {
   if (question.enabled) {
+    if (question.type === 'speaking' && isSpeakingCue(utterance.text)) return
     if (
       waitingCard() ||
       (settings.conversationHintMode === 'auto' &&
@@ -235,6 +241,7 @@ function createCard(fromId: number, toId: number): HintCard {
     fromId,
     toId,
     source: 'auto',
+    questionType: question.enabled ? question.type : undefined,
     status: 'streaming',
     text: '',
     reasoning: ''
@@ -247,12 +254,22 @@ function createCard(fromId: number, toId: number): HintCard {
  * The request for one hint: earlier sentences as context, then the ones the
  * hint is for. `previous` asks for a different take on an earlier hint.
  */
+function questionTranscript(toId = Infinity): string {
+  return utterances
+    .filter(
+      (u) =>
+        u.id >= questionFromId &&
+        u.id <= toId &&
+        u.text.trim() &&
+        (question.type !== 'speaking' || !isSpeakingCue(u.text))
+    )
+    .map((u) => u.text)
+    .join('\n')
+}
+
 function buildMessages(fromId: number, toId: number, previous?: string): ModelMessage[] {
   if (question.enabled && (question.image || question.type === 'speaking')) {
-    const transcript = utterances
-      .filter((u) => u.id <= toId && u.text.trim())
-      .map((u) => u.text)
-      .join('\n')
+    const transcript = questionTranscript(toId)
     const instruction =
       question.type === 'speaking'
         ? '请结合本题话题截图与题目转录，给出英语口语陈述的准备提纲和完整英文参考回答。'
@@ -298,7 +315,13 @@ function buildMessages(fromId: number, toId: number, previous?: string): ModelMe
 
 /** What the 外部知识库 is asked for a hint on `fromId`..`toId`, see `SHORT_QUERY_CHARS` */
 function hintQuery(fromId: number, toId: number): string {
-  const spoken = utterances.filter((u) => u.id <= toId && u.text.trim())
+  const spoken = utterances.filter(
+    (u) =>
+      u.id <= toId &&
+      u.text.trim() &&
+      (!question.enabled ||
+        (u.id >= questionFromId && (question.type !== 'speaking' || !isSpeakingCue(u.text))))
+  )
   const focus = spoken.filter((u) => u.id >= fromId).map((u) => u.text.trim())
   const before = spoken.filter((u) => u.id < fromId).at(-1)
   if (before && focus.join('').length < SHORT_QUERY_CHARS) focus.unshift(before.text.trim())
@@ -326,6 +349,8 @@ async function startHint(
   } satisfies Partial<HintCard>)
   hintedUpTo = Math.max(hintedUpTo, toId)
   if (question.enabled) answeredQuestionRevision = questionTranscriptRevision
+  if (question.enabled && question.type === 'speaking')
+    answeredSpeakingTranscript = questionTranscript(toId)
   publishHint(card)
 
   const profileMode = question.enabled ? 'screenshot' : 'conversation'
@@ -441,6 +466,8 @@ export function clearConversation(): void {
   question = { enabled: question.enabled, type: question.type, image: null, capturing: false }
   questionTranscriptRevision = 0
   answeredQuestionRevision = 0
+  questionFromId = 1
+  answeredSpeakingTranscript = ''
   for (const id of [...streams.keys()]) stopStream(id)
   // The last changes still go into this conversation's file; the next one gets its own
   if (saveTimer) saveNow()
@@ -464,7 +491,7 @@ function requestListeningAnswer(source: HintCard['source']) {
     return
   }
   const latest = utterances.at(-1)
-  if (!utterances.some((u) => u.text.trim()) && !(question.type === 'speaking' && question.image)) {
+  if (!questionTranscript() && !(question.type === 'speaking' && question.image)) {
     if (source === 'manual')
       send(
         'conversation-notice',
@@ -475,9 +502,14 @@ function requestListeningAnswer(source: HintCard['source']) {
     return
   }
   startedAt ||= Date.now()
-  const toId = latest?.id ?? 0
-  const card = hints.at(-1) ?? createCard(1, toId)
-  void startHint(card, 1, toId, source)
+  const toId = Math.max(latest?.id ?? 0, questionFromId - 1)
+  const previous = hints.at(-1)
+  const reuse =
+    question.type === 'listening' &&
+    previous?.questionType === 'listening' &&
+    previous.fromId >= questionFromId
+  const card = reuse ? previous : createCard(questionFromId, toId)
+  void startHint(card, questionFromId, toId, source)
 }
 
 export function setListeningQuestionMode(enabled: boolean) {
@@ -514,13 +546,35 @@ export function toggleAudioQuestionType(systemPrompt: string): AudioQuestionType
 export function nextAudioQuestion(): Promise<void> | undefined {
   if (!question.enabled) return
   const captureNext = question.type === 'listening' || question.image !== null
-  clearConversation()
+  const keepHistory =
+    question.type === 'speaking' || hints.some((card) => card.questionType === 'speaking')
+  if (keepHistory) {
+    stopHints()
+    const unfinished = openUtterance()
+    if (unfinished) {
+      discardSentence = true
+      unfinished.final = true
+      publishUtterance(unfinished)
+    }
+    ++captureGeneration
+    question = { ...question, image: null, capturing: false }
+    questionFromId = nextUtteranceId
+    questionTranscriptRevision = 0
+    answeredQuestionRevision = 0
+    answeredSpeakingTranscript = ''
+    publishQuestion()
+  } else {
+    clearConversation()
+  }
   return captureNext ? captureListeningQuestion() : undefined
 }
 
 /** A final sentence may have arrived while capture temporarily deferred automatic answers. */
 function resumeListeningAnswer() {
-  const pending = questionTranscriptRevision > answeredQuestionRevision
+  const pending =
+    question.type === 'speaking'
+      ? questionTranscript() !== answeredSpeakingTranscript
+      : questionTranscriptRevision > answeredQuestionRevision
   if (waitingCard() || (settings.conversationHintMode === 'auto' && pending)) {
     requestListeningAnswer('auto')
   }

@@ -411,7 +411,7 @@ test('a speaking topic screenshot can generate an answer before any speech is he
     assert.equal(f.snapshot().hints[0].status, 'done')
     f.sentence('Explain why you remember this person.')
     await settle()
-    assert.equal(f.snapshot().hints.length, 1)
+    assert.equal(f.snapshot().hints.length, 2)
     assert.match(f.calls.at(-1).messages[0].content[1].text, /remember this person/)
   } finally {
     f.close()
@@ -458,7 +458,7 @@ test('switching question types stops stale answers and reuses the current topic 
     f.api.setAudioQuestionType('speaking', speakingPrompt)
     await settle()
     assert.equal(previous.signal.aborted, true)
-    assert.equal(f.snapshot().hints[0].text, 'Speaking answer')
+    assert.equal(f.snapshot().hints.at(-1).text, 'Speaking answer')
     assert.match(f.calls.at(-1).messages[0].content[1].text, /favourite journey/)
     assert.equal(f.snapshot().question.image, 'question-image')
     f.invoke('conversation:set-question-type', 'invalid')
@@ -621,6 +621,122 @@ test('reenabling a selected speaking type resumes listening once', () => {
     assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
     f.api.setListeningQuestionMode(true)
     assert.equal(f.events.filter(([name]) => name === 'conversation-start-listening').length, 1)
+  } finally {
+    f.close()
+  }
+})
+
+test('Chinese and English exam-control speech keeps the completed oral answer intact', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.sentence('Describe your favourite city.')
+    await settle()
+    const original = { ...f.snapshot().hints[0] }
+    for (const cue of [
+      '现在可以开始作答了。',
+      'You may begin speaking now.',
+      'Your preparation time is over. Please start your answer.'
+    ]) {
+      f.sentence(cue, false)
+      f.sentence(cue, true)
+      await settle()
+    }
+    assert.equal(f.calls.length, 1)
+    assert.deepEqual(f.snapshot().hints[0], original)
+    assert.equal(f.snapshot().utterances.length, 4)
+    f.sentence('Explain why you like this city.')
+    await settle()
+    assert.equal(f.snapshot().hints.length, 2)
+    assert.deepEqual(f.snapshot().hints[0], original)
+    const input = f.calls.at(-1).messages[0].content[0].text
+    assert.match(input, /favourite city/)
+    assert.match(input, /Explain why/)
+    assert.doesNotMatch(input, /可以开始|begin speaking|preparation time/)
+    assert.doesNotMatch(f.calls.at(-1).query, /begin speaking/)
+  } finally {
+    f.close()
+  }
+})
+
+test('later oral speech appends an independent answer without withdrawing a streaming answer', async () => {
+  const f = fixture()
+  try {
+    let finish
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.stream(async function* () {
+      yield { kind: 'text', delta: 'Original oral answer' }
+      await new Promise((resolve) => {
+        finish = resolve
+      })
+      yield { kind: 'text', delta: ' finished.' }
+    })
+    f.sentence('Describe an important experience.')
+    await settle()
+    f.sentence('You may begin speaking now.', false)
+    f.sentence('You may begin speaking now.', true)
+    assert.equal(f.snapshot().hints[0].text, 'Original oral answer')
+    assert.equal(f.snapshot().hints[0].status, 'streaming')
+    f.stream(async function* () {
+      yield { kind: 'text', delta: 'New oral answer' }
+    })
+    f.sentence('Include what you learned from the experience.')
+    await settle()
+    assert.equal(f.snapshot().hints.length, 2)
+    assert.equal(f.snapshot().hints[0].text, 'Original oral answer')
+    assert.equal(f.snapshot().hints[1].text, 'New oral answer')
+    finish()
+    await settle()
+    assert.equal(f.snapshot().hints[0].text, 'Original oral answer finished.')
+  } finally {
+    f.close()
+  }
+})
+
+test('oral history survives next question while old transcript stays out of the new request', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.sentence('Describe an old journey.')
+    await settle()
+    const old = { ...f.snapshot().hints[0] }
+    await f.api.nextAudioQuestion()
+    assert.deepEqual(f.snapshot().hints[0], old)
+    f.sentence('Describe a helpful teacher.')
+    await settle()
+    assert.equal(f.snapshot().hints.length, 2)
+    assert.deepEqual(f.snapshot().hints[0], old)
+    assert.match(f.calls.at(-1).messages[0].content[0].text, /helpful teacher/)
+    assert.doesNotMatch(f.calls.at(-1).messages[0].content[0].text, /old journey/)
+    assert.doesNotMatch(f.calls.at(-1).query, /old journey/)
+    assert.equal(f.snapshot().listening, true)
+    f.api.clearConversation()
+    assert.equal(f.snapshot().hints.length, 0)
+  } finally {
+    f.close()
+  }
+})
+
+test('next oral question during a partial sentence keeps old IDs closed and hears the new topic', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.sentence('Describe an old journey.')
+    await settle()
+    f.sentence('Old transition still in progress', false)
+    await f.api.nextAudioQuestion()
+    assert.equal(f.snapshot().utterances.at(-1).final, true)
+    f.sentence('Old transition finished', true)
+    f.sentence('Describe a teacher you admire.')
+    await settle()
+    assert.equal(f.calls.length, 2)
+    assert.match(f.calls.at(-1).messages[0].content[0].text, /teacher you admire/)
+    assert.doesNotMatch(f.calls.at(-1).messages[0].content[0].text, /old journey|Old transition/)
+    assert.equal(f.snapshot().hints.length, 2)
   } finally {
     f.close()
   }

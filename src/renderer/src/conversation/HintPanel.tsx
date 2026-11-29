@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Brain, Eraser, LoaderCircle, PanelLeftOpen, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -17,6 +17,12 @@ const PAGE_OVERLAP = 120
 
 export function HintPanel() {
   const hints = useConversationStore((state) => state.hints)
+  const queueMode = useConversationStore(
+    (state) =>
+      (state.question.enabled && state.question.type === 'speaking') ||
+      state.hints.some((card) => card.questionType === 'speaking')
+  )
+  const [followLatest, setFollowLatest] = useState(true)
   const errorMessage = useConversationStore((state) => state.errorMessage)
   const setErrorMessage = useConversationStore((state) => state.setErrorMessage)
   const transcriptHidden = useSettingsStore((state) => state.conversationTranscriptHidden)
@@ -38,6 +44,13 @@ export function HintPanel() {
     const panel = panelRef.current
     if (!panel) return
 
+    if (queueMode) {
+      if (hints.length === 0 && !followLatest) setFollowLatest(true)
+      if (followLatest || lastCount.current === 0) panel.scrollTop = panel.scrollHeight
+      lastCount.current = hints.length
+      return
+    }
+
     if (hints.length > lastCount.current) {
       cardRefs.current.get(hints[hints.length - 1].id)?.scrollIntoView({
         block: 'start',
@@ -53,7 +66,7 @@ export function HintPanel() {
       }
     }
     lastCount.current = hints.length
-  }, [hints])
+  }, [hints, queueMode, followLatest])
 
   useEffect(() => {
     const scroll = (direction: 1 | -1) => () => {
@@ -84,7 +97,12 @@ export function HintPanel() {
             展开对话
           </button>
         )}
-        <span className="font-medium">提示</span>
+        <span className="font-medium">{queueMode ? '回答记录' : '提示'}</span>
+        {queueMode && !followLatest && (
+          <button className="cursor-pointer text-blue-500" onClick={() => setFollowLatest(true)}>
+            回到最新回答
+          </button>
+        )}
         {hints.length > 0 && (
           <button
             className="ml-auto flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--app-hover-bg)] cursor-pointer"
@@ -111,6 +129,12 @@ export function HintPanel() {
 
       <div
         ref={panelRef}
+        aria-label="回答记录"
+        onScroll={() => {
+          const panel = panelRef.current
+          if (queueMode && panel)
+            setFollowLatest(panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48)
+        }}
         className="panel-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4"
       >
         {hints.length === 0 ? (
@@ -120,7 +144,7 @@ export function HintPanel() {
             // The newest card keeps a full panel of room under it, else a short
             // one could not scroll to the top: it would stop at the bottom edge
             // with only its first line showing, and grow out of sight from there
-            <div key={card.id} className="last:min-h-full">
+            <div key={card.id} className={queueMode ? undefined : 'last:min-h-full'}>
               <HintCardView
                 card={card}
                 ref={(el) => {
@@ -174,6 +198,7 @@ function HintCardView({ card, ref }: { card: HintCard; ref: (el: HTMLElement | n
   return (
     <article
       ref={ref}
+      data-hint-id={card.id}
       className={cn(
         'scroll-mt-2 rounded-lg border border-app-border px-3 py-2',
         noReply && 'opacity-50'

@@ -29,6 +29,7 @@ export interface HintCard {
   fromId: number
   toId: number
   source: 'auto' | 'manual'
+  questionType?: AudioQuestionType
   status: HintStatus
   text: string
   /** What the model reasoned before `text`; empty for non-thinking models */
