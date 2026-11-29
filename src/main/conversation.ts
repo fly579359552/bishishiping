@@ -1,6 +1,6 @@
 import { app, ipcMain } from 'electron'
 import type { ModelMessage } from 'ai'
-import { getHintStream, getSolutionStream } from './ai'
+import { getHintStream, getSolutionStream, getSpeakingStream } from './ai'
 import { takeScreenshot } from './take-screenshot'
 import { settings, getModeProfile, onSettingsChanged } from './settings'
 import { saveConversation, saveConversationSync } from './save-conversation'
@@ -11,6 +11,7 @@ import {
   countMeaningfulChars,
   type ConversationSnapshot,
   type ListeningQuestion,
+  type AudioQuestionType,
   type HintCard,
   type Utterance
 } from '../shared/conversation'
@@ -59,10 +60,16 @@ let startedAt = 0
 let saveTimer: NodeJS.Timeout | null = null
 /** The last save failed and the user was told; not again until one succeeds */
 let saveFailed = false
-let question: ListeningQuestion = { enabled: false, image: null, capturing: false }
+let question: ListeningQuestion = {
+  enabled: false,
+  type: 'listening',
+  image: null,
+  capturing: false
+}
 let captureGeneration = 0
 let questionTranscriptRevision = 0
 let answeredQuestionRevision = 0
+let speakingSystemPrompt = ''
 /** Discard the rest of a sentence already in progress when the user changes questions. */
 let discardSentence = false
 
@@ -241,19 +248,25 @@ function createCard(fromId: number, toId: number): HintCard {
  * hint is for. `previous` asks for a different take on an earlier hint.
  */
 function buildMessages(fromId: number, toId: number, previous?: string): ModelMessage[] {
-  if (question.enabled && question.image) {
+  if (question.enabled && (question.image || question.type === 'speaking')) {
     const transcript = utterances
       .filter((u) => u.id <= toId && u.text.trim())
       .map((u) => u.text)
       .join('\n')
+    const instruction =
+      question.type === 'speaking'
+        ? '请结合本题话题截图与题目转录，给出英语口语陈述的准备提纲和完整英文参考回答。'
+        : '请解答截图中的英语听力题。结合题干、选项和下方本题的语音转录，先给出答案字母及选项内容，再简要说明听力原文依据。转录可能有误差；内容尚不足以确定答案时，请说明还缺少什么，不要猜测。后续转录到来时根据完整内容更新答案。'
     return [
       {
         role: 'user',
         content: [
-          { type: 'image', image: `data:image/png;base64,${question.image}` },
+          ...(question.image
+            ? [{ type: 'image' as const, image: `data:image/png;base64,${question.image}` }]
+            : []),
           {
             type: 'text',
-            text: `请解答截图中的英语听力题。结合题干、选项和下方本题的语音转录，先给出答案字母及选项内容，再简要说明听力原文依据。转录可能有误差；内容尚不足以确定答案时，请说明还缺少什么，不要猜测。后续转录到来时根据完整内容更新答案。\n\n【本题听力转录】\n${transcript}`
+            text: `${instruction}\n\n【本题${question.type === 'speaking' ? '题目' : '听力'}转录】\n${transcript || '暂无语音转录，请依据话题截图作答。'}`
           }
         ]
       }
@@ -317,10 +330,10 @@ async function startHint(
 
   const profileMode = question.enabled ? 'screenshot' : 'conversation'
   const profile = getModeProfile(profileMode)
-  if (!profile.apiKey || (question.enabled && profile.vision === false)) {
+  if (!profile.apiKey || (question.enabled && question.image && profile.vision === false)) {
     card.status = 'error'
     card.error = question.enabled
-      ? '听力题需要截图模式使用的 AI 配置填写 API Key 并支持图片，请到「设置 → 截图模式」选择'
+      ? '音频题需要截图模式使用的 AI 配置填写 API Key；带截图时需支持图片，请到「设置 → 截图模式」选择'
       : '对话模式使用的 AI 配置未填写 API Key，请到「设置 → AI 模型」填写'
     publishHint(card)
     return
@@ -333,8 +346,12 @@ async function startHint(
   const messages = buildMessages(fromId, toId, previous)
   const query = hintQuery(fromId, toId)
   const createStream = question.enabled ? getSolutionStream : getHintStream
+  const speaking = question.enabled && question.type === 'speaking'
   const outcome = await consumeStream(
-    (signal) => createStream(messages, signal, query),
+    (signal) =>
+      speaking
+        ? getSpeakingStream(messages, speakingSystemPrompt, signal, query)
+        : createStream(messages, signal, query),
     stream.controller,
     (chunk) => {
       if (chunk.kind === 'reasoning') {
@@ -421,7 +438,7 @@ export function stopHints(): void {
 export function clearConversation(): void {
   if (question.enabled) discardSentence ||= openUtterance() !== undefined
   ++captureGeneration
-  question = { enabled: question.enabled, image: null, capturing: false }
+  question = { enabled: question.enabled, type: question.type, image: null, capturing: false }
   questionTranscriptRevision = 0
   answeredQuestionRevision = 0
   for (const id of [...streams.keys()]) stopStream(id)
@@ -442,17 +459,25 @@ function publishQuestion() {
 }
 
 function requestListeningAnswer(source: HintCard['source']) {
-  if (!question.image || question.capturing) {
+  if ((question.type === 'listening' && !question.image) || question.capturing) {
     if (source === 'manual') send('conversation-notice', '请先截取当前题目，再结合听力作答')
     return
   }
   const latest = utterances.at(-1)
-  if (!latest || !utterances.some((u) => u.text.trim())) {
-    if (source === 'manual') send('conversation-notice', '题目已截取，请开始监听并播放本题音频')
+  if (!utterances.some((u) => u.text.trim()) && !(question.type === 'speaking' && question.image)) {
+    if (source === 'manual')
+      send(
+        'conversation-notice',
+        question.type === 'speaking'
+          ? '还没有话题，请开始监听题目或截取话题截图'
+          : '题目已截取，请开始监听并播放本题音频'
+      )
     return
   }
-  const card = hints.at(-1) ?? createCard(1, latest.id)
-  void startHint(card, 1, latest.id, source)
+  startedAt ||= Date.now()
+  const toId = latest?.id ?? 0
+  const card = hints.at(-1) ?? createCard(1, toId)
+  void startHint(card, 1, toId, source)
 }
 
 export function setListeningQuestionMode(enabled: boolean) {
@@ -461,6 +486,15 @@ export function setListeningQuestionMode(enabled: boolean) {
   clearConversation()
   question.enabled = enabled
   publishQuestion()
+}
+
+export function setAudioQuestionType(type: AudioQuestionType, systemPrompt = '') {
+  if (!question.enabled || type === question.type) return
+  stopHints()
+  question.type = type
+  speakingSystemPrompt = type === 'speaking' ? systemPrompt : ''
+  publishQuestion()
+  if (question.enabled && settings.conversationHintMode === 'auto') requestListeningAnswer('auto')
 }
 
 /** A final sentence may have arrived while capture temporarily deferred automatic answers. */
@@ -571,8 +605,14 @@ ipcMain.handle('conversation:clear', () => clearConversation())
 ipcMain.handle('conversation:set-question-mode', (_event, enabled: boolean) => {
   setListeningQuestionMode(enabled === true)
 })
+ipcMain.handle('conversation:set-question-type', (_event, type: unknown, systemPrompt: unknown) => {
+  if (type === 'listening' || type === 'speaking') {
+    setAudioQuestionType(type, typeof systemPrompt === 'string' ? systemPrompt : '')
+  }
+})
 ipcMain.handle('conversation:next-question', () => {
   if (!question.enabled) return
+  const captureNext = question.type === 'listening' || question.image !== null
   clearConversation()
-  return captureListeningQuestion()
+  return captureNext ? captureListeningQuestion() : undefined
 })

@@ -12,7 +12,8 @@ import type {
   ConversationSnapshot,
   HintCard,
   Utterance,
-  ListeningQuestion
+  ListeningQuestion,
+  AudioQuestionType
 } from '../shared/conversation'
 import type { KnowledgeDoc, KnowledgeImportResult, KnowledgePatch } from '../shared/knowledge'
 import type { ToolbarActionName, ToolbarButtons } from '../shared/toolbar'
@@ -370,6 +371,8 @@ const api = {
   clearConversation: () => ipcRenderer.invoke('conversation:clear'),
   setListeningQuestionMode: (enabled: boolean) =>
     ipcRenderer.invoke('conversation:set-question-mode', enabled),
+  setAudioQuestionType: (type: AudioQuestionType, systemPrompt: string) =>
+    ipcRenderer.invoke('conversation:set-question-type', type, systemPrompt),
   captureListeningQuestion: (region = false) =>
     ipcRenderer.invoke('conversation:capture-question', region),
   nextListeningQuestion: () => ipcRenderer.invoke('conversation:next-question'),

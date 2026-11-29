@@ -37,7 +37,7 @@ export const useConversationStore = create<ConversationStore>()((set) => ({
   hints: [],
   errorMessage: null,
   focusedHintId: null,
-  question: { enabled: false, image: null, capturing: false },
+  question: { enabled: false, type: 'listening', image: null, capturing: false },
   applySnapshot: ({ utterances, hints, question }) => set({ utterances, hints, question }),
   setQuestion: (question) => set({ question }),
   upsertUtterance: (utterance) =>

@@ -12,8 +12,9 @@ import type { StreamChunk } from './stream'
 // The system prompts are fully managed by the renderer (prompt scenes in the
 // settings store, one active scene per mode) and synced here via
 // updateAppSettings on app startup. The mode's 资料库 material goes first
-function getSystemPrompt(mode: AppMode, extra?: string) {
-  const prompt = mode === 'screenshot' ? settings.customPrompt : settings.conversationPrompt
+function getSystemPrompt(mode: AppMode, extra?: string, override?: string) {
+  const prompt =
+    override ?? (mode === 'screenshot' ? settings.customPrompt : settings.conversationPrompt)
   return [getKnowledgePrompt(mode), prompt, extra].filter(Boolean).join('\n\n') || undefined
 }
 
@@ -91,7 +92,11 @@ async function* streamWith(
   mode: AppMode,
   messages: ModelMessage[],
   abortSignal: AbortSignal | undefined,
-  { query, extraSystem }: { query?: string; extraSystem?: string } = {}
+  {
+    query,
+    extraSystem,
+    systemPrompt
+  }: { query?: string; extraSystem?: string; systemPrompt?: string } = {}
 ): AsyncIterable<StreamChunk> {
   const reference = await getExternalReference(mode, query, abortSignal)
   const profile = getModeProfile(mode)
@@ -99,7 +104,7 @@ async function* streamWith(
 
   const { fullStream } = streamText({
     model: openai.chatModel(getModel(profile)),
-    system: getSystemPrompt(mode, extraSystem),
+    system: getSystemPrompt(mode, extraSystem, systemPrompt),
     messages: withReference(messages, reference),
     abortSignal,
     onError: (err) => {
@@ -157,4 +162,14 @@ export function getGeneralStream(
  */
 export function getHintStream(messages: ModelMessage[], abortSignal?: AbortSignal, query?: string) {
   return streamWith('conversation', messages, abortSignal, { query })
+}
+
+/** Oral tasks use the screenshot profile with the speaking prompt supplied by the renderer. */
+export function getSpeakingStream(
+  messages: ModelMessage[],
+  systemPrompt: string,
+  abortSignal?: AbortSignal,
+  query?: string
+) {
+  return streamWith('screenshot', messages, abortSignal, { query, systemPrompt })
 }

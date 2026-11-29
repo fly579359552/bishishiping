@@ -4,6 +4,15 @@ import { Switch } from '@/components/ui/switch'
 import { useSettingsStore } from '@/lib/store/settings'
 import { useShortcutsStore } from '@/lib/store/shortcuts'
 import ShortcutRenderer from '@/components/ShortcutRenderer'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
+import type { AudioQuestionType } from '../../../shared/conversation'
+import speakingTaskPrompt from '@/lib/store/prompts/speaking-task.md?raw'
 
 export function ListeningQuestionPanel() {
   const question = useConversationStore((state) => state.question)
@@ -17,18 +26,30 @@ export function ListeningQuestionPanel() {
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex cursor-pointer items-center gap-2">
           <Switch
-            aria-label="听力题作答"
+            aria-label="听力/口语作答"
             checked={question.enabled}
             onCheckedChange={(enabled) => void window.api.setListeningQuestionMode(enabled)}
           />
-          听力题作答
+          听力/口语作答
         </label>
         {!question.enabled ? (
-          <span className="text-app-muted-fg">
-            开启后结合题目截图与听力转录作答，切换会开始新对话
-          </span>
+          <span className="text-app-muted-fg">开启后结合截图与语音转录作答，切换会开始新对话</span>
         ) : (
           <>
+            <Select
+              value={question.type}
+              onValueChange={(value) =>
+                void window.api.setAudioQuestionType(value as AudioQuestionType, speakingTaskPrompt)
+              }
+            >
+              <SelectTrigger aria-label="音频题型" className="h-7 w-32 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="listening">听力选择题</SelectItem>
+                <SelectItem value="speaking">口语陈述</SelectItem>
+              </SelectContent>
+            </Select>
             <button
               className="flex cursor-pointer items-center gap-1 disabled:opacity-50"
               disabled={question.capturing}
@@ -69,8 +90,12 @@ export function ListeningQuestionPanel() {
             />
           )}
           <p>
-            {question.image ? '题目已就绪。' : '先截取题干和选项，再开始播放本题音频。'}
-            自动时随转录更新答案，手动时听完按「出提示」。下一题会清空本题截图与转录，监听继续。
+            {question.type === 'speaking'
+              ? '听完话题或截取话题后，生成准备提纲与约两分钟的英文参考回答。'
+              : question.image
+                ? '题目已就绪。'
+                : '先截取题干和选项，再开始播放本题音频。'}
+            自动时随转录更新，手动时听完按「出提示」。下一题会清空本题内容，监听继续。
           </p>
         </div>
       )}

@@ -223,6 +223,7 @@ function EmptyState() {
   const hintMode = useSettingsStore((state) => state.conversationHintMode)
   const isTranscribing = useTranscriptionStore((state) => state.isTranscribing)
   const hasUtterances = useConversationStore((state) => state.utterances.length > 0)
+  const question = useConversationStore((state) => state.question)
   const key = (action: string) => (
     <ShortcutRenderer
       shortcut={shortcuts[action].key}
@@ -231,7 +232,16 @@ function EmptyState() {
   )
 
   let content: ReactNode
-  if (!dashscopeApiKey) {
+  if (question.enabled && question.type === 'speaking' && question.image) {
+    content = (
+      <>
+        <p>话题已截取，按{key('generateHint')}生成口语提纲与英文参考回答</p>
+        <Button size="sm" variant="secondary" onClick={() => void window.api.requestHint()}>
+          生成口语回答
+        </Button>
+      </>
+    )
+  } else if (!dashscopeApiKey) {
     content = (
       <>
         <p>对话模式靠语音识别听对方说话，需要先填写百炼平台 API Key</p>

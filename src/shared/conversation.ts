@@ -47,8 +47,11 @@ export interface ConversationSnapshot {
 }
 
 /** One listening question, kept in memory while the conversation page is away. */
+export type AudioQuestionType = 'listening' | 'speaking'
+
 export interface ListeningQuestion {
   enabled: boolean
+  type: AudioQuestionType
   image: string | null
   capturing: boolean
 }

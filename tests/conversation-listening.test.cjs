@@ -1,6 +1,12 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const load = require('./load-source.cjs')
+const fs = require('node:fs')
+const path = require('node:path')
+const speakingPrompt = fs.readFileSync(
+  path.join(__dirname, '../src/renderer/src/lib/store/prompts/speaking-task.md'),
+  'utf8'
+)
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -31,7 +37,14 @@ function fixture() {
   }
   const api = load('src/main/conversation.ts', {
     electron: { app: { on: () => {} }, ipcMain: { handle: (name, fn) => handlers.set(name, fn) } },
-    './ai': { getHintStream: record('conversation'), getSolutionStream: record('screenshot') },
+    './ai': {
+      getHintStream: record('conversation'),
+      getSolutionStream: record('screenshot'),
+      getSpeakingStream: (messages, systemPrompt, signal, query) => {
+        calls.push({ mode: 'screenshot', messages, systemPrompt, signal, query })
+        return stream(signal)
+      }
+    },
     './take-screenshot': { takeScreenshot: () => capture() },
     './settings': {
       settings,
@@ -358,6 +371,123 @@ test('turning listening questions off restores ordinary text hints', async () =>
     assert.equal(f.calls.at(-1).mode, 'conversation')
     assert.equal(f.snapshot().question.image, null)
     assert.equal(f.snapshot().hints.length, 1)
+  } finally {
+    f.close()
+  }
+})
+
+test('spoken topics generate preparation notes and a two-minute answer without an image', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.invoke('conversation:set-question-type', 'speaking', speakingPrompt)
+    f.sentence('Describe a place you would like to visit and explain why.')
+    await settle()
+    assert.equal(f.calls.length, 1)
+    assert.equal(f.calls[0].mode, 'screenshot')
+    const content = f.calls[0].messages[0].content
+    assert.equal(content.length, 1)
+    assert.equal(content[0].type, 'text')
+    assert.match(f.calls[0].systemPrompt, /60 秒/)
+    assert.match(f.calls[0].systemPrompt, /220–260/)
+    assert.match(f.calls[0].systemPrompt, /完整英文回答/)
+    assert.match(content[0].text, /place you would like to visit/)
+    assert.equal(f.snapshot().question.image, null)
+  } finally {
+    f.close()
+  }
+})
+
+test('a speaking topic screenshot can generate an answer before any speech is heard', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    await f.api.captureListeningQuestion()
+    await settle()
+    assert.equal(f.calls.length, 1)
+    assert.equal(f.calls[0].messages[0].content[0].type, 'image')
+    assert.match(f.calls[0].messages[0].content[1].text, /暂无语音转录/)
+    assert.equal(f.snapshot().hints[0].status, 'done')
+    f.sentence('Explain why you remember this person.')
+    await settle()
+    assert.equal(f.snapshot().hints.length, 1)
+    assert.match(f.calls.at(-1).messages[0].content[1].text, /remember this person/)
+  } finally {
+    f.close()
+  }
+})
+
+test('manual speaking mode waits for an explicit request and requires topic input', async () => {
+  const f = fixture()
+  try {
+    f.settings.conversationHintMode = 'manual'
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.api.requestHint()
+    assert.equal(f.calls.length, 0)
+    assert(
+      f.events.some(
+        ([name, message]) => name === 'conversation-notice' && message.includes('还没有话题')
+      )
+    )
+    f.sentence('Should students learn practical skills at school?')
+    assert.equal(f.calls.length, 0)
+    f.api.requestHint()
+    await settle()
+    assert.match(f.calls[0].systemPrompt, /明确立场、理由、具体例子/)
+  } finally {
+    f.close()
+  }
+})
+
+test('switching question types stops stale answers and reuses the current topic input', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.stream(async function* (signal) {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      yield { kind: 'text', delta: 'stale listening answer' }
+    })
+    f.sentence('Describe your favourite journey.')
+    const previous = f.calls.at(-1)
+    f.stream(async function* () {
+      yield { kind: 'text', delta: 'Speaking answer' }
+    })
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    await settle()
+    assert.equal(previous.signal.aborted, true)
+    assert.equal(f.snapshot().hints[0].text, 'Speaking answer')
+    assert.match(f.calls.at(-1).messages[0].content[1].text, /favourite journey/)
+    assert.equal(f.snapshot().question.image, 'question-image')
+    f.invoke('conversation:set-question-type', 'invalid')
+    assert.equal(f.snapshot().question.type, 'speaking')
+  } finally {
+    f.close()
+  }
+})
+
+test('next audio-only speaking question keeps listening and waits for the new topic', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.api.setAudioQuestionType('speaking', speakingPrompt)
+    f.sentence('Describe an old journey.')
+    await settle()
+    f.capture(async () => {
+      throw new Error('Audio-only next question should not capture')
+    })
+    await f.invoke('conversation:next-question')
+    assert.equal(f.snapshot().question.type, 'speaking')
+    assert.equal(f.snapshot().question.image, null)
+    assert.equal(f.snapshot().listening, true)
+    assert.equal(f.calls.length, 1)
+    f.sentence('Describe a person who helped you.')
+    await settle()
+    const prompt = f.calls.at(-1).messages[0].content[0].text
+    assert.match(prompt, /person who helped you/)
+    assert.doesNotMatch(prompt, /old journey/)
   } finally {
     f.close()
   }
