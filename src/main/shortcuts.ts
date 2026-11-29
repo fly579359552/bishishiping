@@ -11,6 +11,12 @@ import {
   setToolbarWidth
 } from './toolbar-window'
 import { TOOLBAR_LAYOUT, toolbarActions, toolbarWidth } from '../shared/toolbar'
+import { isMouseShortcut, type MouseShortcut } from '../shared/mouse-shortcuts'
+import {
+  registerMouseShortcut,
+  setMouseShortcutRecorder,
+  unregisterMouseShortcut
+} from './mouse-shortcuts'
 import type { AppMode } from '../shared/api-profile'
 import { takeScreenshot } from './take-screenshot'
 import { pickCaptureRegion, pickScreenshot } from './region-picker'
@@ -36,7 +42,7 @@ import type { MobileAnswer } from '../shared/mobile'
 /**
  * `registered`: the key is held now. `available`: free, but not held, the
  * action having nothing to do at the moment (see `isShortcutLive`) or no key.
- * `failed`: another app holds the key, so pressing it never reaches this one
+ * `failed`: the app could not hold the key
  */
 type ShortcutStatus = 'registered' | 'failed' | 'available'
 
@@ -1009,7 +1015,18 @@ function onShortcutPage(page: ShortcutPage): boolean {
  * The settings page is recording a key. None is held meanwhile: a press of a
  * held one would run its action instead of reaching the page
  */
-let recordingShortcut = false
+let recordingShortcut: string | null = null
+
+function recordMouseShortcut(button: MouseShortcut) {
+  const mainWindow = global.mainWindow
+  const action = recordingShortcut
+  if (!action || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isFocused()) return
+  return () => {
+    if (recordingShortcut === action && state.inSettingsPage && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mouse-shortcut-recorded', action, button)
+    }
+  }
+}
 
 /**
  * Whether an action's key is held now. A held key never reaches the app in
@@ -1030,7 +1047,8 @@ function isShortcutLive(action: string): boolean {
 
 function releaseShortcut(shortcut: Shortcut) {
   shortcut.registeredKeys.forEach((registeredKey) => {
-    globalShortcut.unregister(registeredKey)
+    if (isMouseShortcut(registeredKey)) unregisterMouseShortcut(registeredKey)
+    else globalShortcut.unregister(registeredKey)
   })
   shortcut.registeredKeys = []
   shortcut.status = 'available'
@@ -1061,6 +1079,12 @@ function getShortcutRegistrationKeys(key: string) {
 /** Hold an action's key, if it is not held already */
 function takeShortcut(shortcut: Shortcut) {
   if (shortcut.registeredKeys.length) return
+  if (isMouseShortcut(shortcut.key)) {
+    const registered = registerMouseShortcut(shortcut.key, () => callbacks[shortcut.action]?.())
+    if (registered) shortcut.registeredKeys.push(shortcut.key)
+    shortcut.status = registered ? 'registered' : 'failed'
+    return
+  }
   const onPress = () => {
     if (!isKeyRepeat(shortcut.action)) callbacks[shortcut.action]?.()
   }
@@ -1085,6 +1109,9 @@ export function syncShortcuts() {
   // Released first, so a key shared by two actions is free for the one now live
   all.filter((shortcut) => !live(shortcut)).forEach(releaseShortcut)
   all.filter(live).forEach(takeShortcut)
+  return setMouseShortcutRecorder(
+    recordingShortcut && state.inSettingsPage ? recordMouseShortcut : undefined
+  )
 }
 
 function bindShortcut(action: string, key: string) {
@@ -1099,16 +1126,20 @@ function bindShortcut(action: string, key: string) {
  * keeps for itself. One held by another of this app's actions is not taken
  */
 function heldElsewhere(key: string): boolean {
+  // A mouse binding is not an Electron accelerator and cannot be probed here.
+  if (isMouseShortcut(key)) return false
   if (globalShortcut.isRegistered(key)) return false
   if (!globalShortcut.register(key, () => {})) return true
   globalShortcut.unregister(key)
   return false
 }
 
-/** The key an action is bound to, for the tray menu to show; none if it did not register */
+/** The registered keyboard accelerator the tray menu can display */
 export function registeredShortcut(action: string): string | undefined {
   const shortcut = shortcuts[action]
-  return shortcut?.status === 'registered' ? shortcut.key : undefined
+  return shortcut?.status === 'registered' && !isMouseShortcut(shortcut.key)
+    ? shortcut.key
+    : undefined
 }
 
 // For the settings page, which warns of a key another app holds before it is ever needed
@@ -1141,9 +1172,9 @@ ipcMain.handle('updateShortcuts', (_event, _shortcuts: { action: string; key: st
   syncShortcuts()
 })
 
-ipcMain.handle('setShortcutRecording', (_event, recording: boolean) => {
-  recordingShortcut = recording
-  syncShortcuts()
+ipcMain.handle('setShortcutRecording', (_event, action: string | null) => {
+  recordingShortcut = action
+  return syncShortcuts()
 })
 
 onSettingsChanged((previous) => {

@@ -61,6 +61,7 @@
     "dotenv": "^17.2.1",
     "electron-updater": "^6.3.9",
     "katex": "^0.16.47",
+    "koffi": "^3.3.7",
     "lucide-react": "^0.540.0",
     "mammoth": "^1.13.0",
     "qrcode": "^1.5.4",

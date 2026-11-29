@@ -15,6 +15,7 @@ import type { AvailableUpdate } from '../shared/update'
 import type { MobileSyncStatus } from '../shared/mobile'
 import type { ProxySettings, ProxyDetection, ProxyTestResult } from '../shared/proxy'
 import type { ApiProfile } from '../shared/api-profile'
+import type { MouseShortcut } from '../shared/mouse-shortcuts'
 import type {
   ExternalKnowledgeSettings,
   ExternalKnowledgeTestResult
@@ -85,14 +86,21 @@ const api = {
   // Init shortcuts
   initShortcuts: (shortcuts: Record<string, { action: string; key: string }>) =>
     ipcRenderer.invoke('initShortcuts', shortcuts),
-  // Get shortcuts, with whether each key is held (`failed`: another app holds it)
+  // Get shortcuts, with whether each key is held
   getShortcuts: () => ipcRenderer.invoke('getShortcuts') as Promise<Record<string, Shortcut>>,
   // Update shortcuts
   updateShortcuts: (shortcuts: { action: string; key: string }[]) =>
     ipcRenderer.invoke('updateShortcuts', shortcuts),
   // The settings page is recording a key: main lets go of every key meanwhile
-  setShortcutRecording: (recording: boolean) =>
-    ipcRenderer.invoke('setShortcutRecording', recording),
+  setShortcutRecording: (action: string | null) =>
+    ipcRenderer.invoke('setShortcutRecording', action) as Promise<boolean>,
+  onMouseShortcutRecorded: (callback: (action: string, button: MouseShortcut) => void) => {
+    const listener = (_event, action: string, button: MouseShortcut) => callback(action, button)
+    ipcRenderer.on('mouse-shortcut-recorded', listener)
+    return () => {
+      ipcRenderer.removeListener('mouse-shortcut-recorded', listener)
+    }
+  },
 
   // Run the action of an overlay toolbar button; false when the mode on screen offers no such button
   triggerAction: (action: ToolbarActionName) =>

@@ -1,4 +1,5 @@
 import { isMac } from './env'
+import { isMouseShortcut, MOUSE_SHORTCUT_LABELS } from '../../../../shared/mouse-shortcuts'
 
 const supportedPhysicalKeys = [
   // A~Z
@@ -145,6 +146,7 @@ export function getShortcutAccelerator(event: KeyboardEvent) {
 }
 
 export function getShortcutAcceleratorDisplay(accelerator: string) {
+  if (isMouseShortcut(accelerator)) return MOUSE_SHORTCUT_LABELS[accelerator]
   const modifiers: string[] = []
   if (accelerator.startsWith('Control')) modifiers.push('⌃')
   if (accelerator.includes('CommandOrControl')) modifiers.push(isMac ? '⌘' : 'Ctrl')

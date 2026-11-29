@@ -5,11 +5,14 @@ import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { isModifierKey, getShortcutAccelerator } from '@/lib/utils/keyboard'
 import { useShortcutsStore, type Shortcut as StoredShortcut } from '@/lib/store/shortcuts'
 import { useSettingsStore } from '@/lib/store/settings'
+import { isMouseShortcut } from '../../../shared/mouse-shortcuts'
+
+const supportsMouseShortcuts = navigator.userAgent.includes('Windows')
 
 const ShortcutsContext = createContext<{
   recordingAction: string | null
   setRecordingAction: (action: string | null) => void
-  /** Actions whose key another app holds */
+  /** Actions whose shortcut could not be registered */
   failed: Set<string>
 }>({
   recordingAction: null,
@@ -18,7 +21,7 @@ const ShortcutsContext = createContext<{
 })
 
 /**
- * The actions whose key another app holds, as main finds when it tries them.
+ * The actions whose shortcut could not be registered when main tried it.
  * Asked again whenever a binding changes, a moment later: main applies it first
  */
 function useFailedShortcuts(shortcuts: Record<string, StoredShortcut>): Set<string> {
@@ -86,15 +89,33 @@ export function CustomShortcuts() {
     }
   }, [handleKeyDown])
 
-  // Main lets go of every key while one is recorded: a held key never reaches this page
-  const recording = recordingAction !== null
   useEffect(() => {
-    if (!recording) return
-    void window.api.setShortcutRecording(true)
+    if (!recordingAction) return
+    return window.api.onMouseShortcutRecorded((action, button) => {
+      if (action !== recordingAction) return
+      onShortcutChange(action, button)
+      setRecordingAction(null)
+    })
+  }, [recordingAction, onShortcutChange])
+
+  // Main releases the bindings during recording so they cannot trigger their actions.
+  useEffect(() => {
+    let cancelled = false
+    void window.api.setShortcutRecording(recordingAction).then((mouseReady) => {
+      if (!cancelled && recordingAction && supportsMouseShortcuts && !mouseReady) {
+        toast.error('鼠标快捷键录入暂不可用，可以继续录入键盘快捷键')
+      }
+    })
     return () => {
-      void window.api.setShortcutRecording(false)
+      cancelled = true
     }
-  }, [recording])
+  }, [recordingAction])
+
+  useEffect(() => {
+    return () => {
+      void window.api.setShortcutRecording(null)
+    }
+  }, [])
 
   return (
     <ShortcutsContext.Provider value={{ recordingAction, setRecordingAction, failed }}>
@@ -256,11 +277,14 @@ function Shortcut({
         onClick={() => setRecordingAction(isRecording ? null : shortcutAction)}
       >
         {!isRecording && failed.has(shortcutAction) && (
-          <span className="text-xs text-red-500">被其他软件占用，按了没反应</span>
+          <span className="text-xs text-red-500">
+            {isMouseShortcut(shortcut.key) ? '鼠标快捷键未能启用' : '被其他软件占用，按了没反应'}
+          </span>
         )}
         {isRecording ? (
           <span className="font-mono text-sm align-middle rounded-md pl-2 pr-1 py-1 transition-colors bg-gray-200 animate-pulse">
-            请按下快捷键，Backspace 清除，Esc 取消
+            {supportsMouseShortcuts ? '按下键盘组合键、鼠标中键或侧键' : '请按下快捷键'}，Backspace
+            清除，Esc 取消
           </span>
         ) : (
           <ShortcutRenderer shortcut={shortcut.key} />
