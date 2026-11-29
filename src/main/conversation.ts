@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron'
 import type { ModelMessage } from 'ai'
-import { getHintStream } from './ai'
+import { getHintStream, getSolutionStream } from './ai'
+import { takeScreenshot } from './take-screenshot'
 import { settings, getModeProfile, onSettingsChanged } from './settings'
 import { saveConversation, saveConversationSync } from './save-conversation'
 import { consumeStream, extractErrorMessage } from './stream'
@@ -9,6 +10,7 @@ import { markMobileDirty, registerMobileSource } from './mobile-sync'
 import {
   countMeaningfulChars,
   type ConversationSnapshot,
+  type ListeningQuestion,
   type HintCard,
   type Utterance
 } from '../shared/conversation'
@@ -57,6 +59,12 @@ let startedAt = 0
 let saveTimer: NodeJS.Timeout | null = null
 /** The last save failed and the user was told; not again until one succeeds */
 let saveFailed = false
+let question: ListeningQuestion = { enabled: false, image: null, capturing: false }
+let captureGeneration = 0
+let questionTranscriptRevision = 0
+let answeredQuestionRevision = 0
+/** Discard the rest of a sentence already in progress when the user changes questions. */
+let discardSentence = false
 
 interface HintStream {
   controller: AbortController
@@ -138,6 +146,10 @@ function stopStream(cardId: number) {
 }
 
 function handleSentence(text: string, final: boolean) {
+  if (discardSentence) {
+    if (final) discardSentence = false
+    return
+  }
   let utterance = openUtterance()
   if (!utterance) {
     // The recogniser reports silence as an empty sentence; nothing to show
@@ -149,6 +161,7 @@ function handleSentence(text: string, final: boolean) {
     utterance.text = text
     utterance.final = final
   }
+  if (question.enabled) ++questionTranscriptRevision
 
   if (final && !utterance.text.trim()) {
     utterances.pop()
@@ -185,6 +198,16 @@ function onSentenceGrowing(utterance: Utterance) {
 }
 
 function onSentenceFinished(utterance: Utterance) {
+  if (question.enabled) {
+    if (
+      waitingCard() ||
+      (settings.conversationHintMode === 'auto' &&
+        countMeaningfulChars(utterance.text) >= minChars())
+    ) {
+      requestListeningAnswer('auto')
+    }
+    return
+  }
   // A withdrawn hint was promised: finish it whatever the mode is by now
   const waiting = waitingCard()
   if (waiting) {
@@ -218,6 +241,24 @@ function createCard(fromId: number, toId: number): HintCard {
  * hint is for. `previous` asks for a different take on an earlier hint.
  */
 function buildMessages(fromId: number, toId: number, previous?: string): ModelMessage[] {
+  if (question.enabled && question.image) {
+    const transcript = utterances
+      .filter((u) => u.id <= toId && u.text.trim())
+      .map((u) => u.text)
+      .join('\n')
+    return [
+      {
+        role: 'user',
+        content: [
+          { type: 'image', image: `data:image/png;base64,${question.image}` },
+          {
+            type: 'text',
+            text: `请解答截图中的英语听力题。结合题干、选项和下方本题的语音转录，先给出答案字母及选项内容，再简要说明听力原文依据。转录可能有误差；内容尚不足以确定答案时，请说明还缺少什么，不要猜测。后续转录到来时根据完整内容更新答案。\n\n【本题听力转录】\n${transcript}`
+          }
+        ]
+      }
+    ]
+  }
   const context: string[] = []
   let chars = 0
   const earlier = utterances.filter((u) => u.id < fromId && u.text.trim())
@@ -271,11 +312,16 @@ async function startHint(
     latencyMs: undefined
   } satisfies Partial<HintCard>)
   hintedUpTo = Math.max(hintedUpTo, toId)
+  if (question.enabled) answeredQuestionRevision = questionTranscriptRevision
   publishHint(card)
 
-  if (!getModeProfile('conversation').apiKey) {
+  const profileMode = question.enabled ? 'screenshot' : 'conversation'
+  const profile = getModeProfile(profileMode)
+  if (!profile.apiKey || (question.enabled && profile.vision === false)) {
     card.status = 'error'
-    card.error = '对话模式使用的 AI 配置未填写 API Key，请到「设置 → AI 模型」填写'
+    card.error = question.enabled
+      ? '听力题需要截图模式使用的 AI 配置填写 API Key 并支持图片，请到「设置 → 截图模式」选择'
+      : '对话模式使用的 AI 配置未填写 API Key，请到「设置 → AI 模型」填写'
     publishHint(card)
     return
   }
@@ -286,8 +332,9 @@ async function startHint(
   streams.set(card.id, stream)
   const messages = buildMessages(fromId, toId, previous)
   const query = hintQuery(fromId, toId)
+  const createStream = question.enabled ? getSolutionStream : getHintStream
   const outcome = await consumeStream(
-    (signal) => getHintStream(messages, signal, query),
+    (signal) => createStream(messages, signal, query),
     stream.controller,
     (chunk) => {
       if (chunk.kind === 'reasoning') {
@@ -324,6 +371,10 @@ async function startHint(
  * last hint.
  */
 export function requestHint(): void {
+  if (question.enabled) {
+    requestListeningAnswer('manual')
+    return
+  }
   const latest = utterances.at(-1)
   const current = [...hints]
     .reverse()
@@ -350,6 +401,11 @@ export function requestHint(): void {
 
 /** Stop every hint being written, and give up on the withdrawn ones */
 export function stopHints(): void {
+  if (question.capturing) {
+    ++captureGeneration
+    question.capturing = false
+    publishQuestion()
+  }
   for (const card of hints) {
     if (card.status === 'streaming') {
       stopStream(card.id)
@@ -363,6 +419,11 @@ export function stopHints(): void {
 }
 
 export function clearConversation(): void {
+  if (question.enabled) discardSentence ||= openUtterance() !== undefined
+  ++captureGeneration
+  question = { enabled: question.enabled, image: null, capturing: false }
+  questionTranscriptRevision = 0
+  answeredQuestionRevision = 0
   for (const id of [...streams.keys()]) stopStream(id)
   // The last changes still go into this conversation's file; the next one gets its own
   if (saveTimer) saveNow()
@@ -373,13 +434,81 @@ export function clearConversation(): void {
   hintedUpTo = 0
   startedAt = 0
   send('conversation-cleared')
+  publishQuestion()
+}
+
+function publishQuestion() {
+  send('conversation-question', { ...question })
+}
+
+function requestListeningAnswer(source: HintCard['source']) {
+  if (!question.image || question.capturing) {
+    if (source === 'manual') send('conversation-notice', '请先截取当前题目，再结合听力作答')
+    return
+  }
+  const latest = utterances.at(-1)
+  if (!latest || !utterances.some((u) => u.text.trim())) {
+    if (source === 'manual') send('conversation-notice', '题目已截取，请开始监听并播放本题音频')
+    return
+  }
+  const card = hints.at(-1) ?? createCard(1, latest.id)
+  void startHint(card, 1, latest.id, source)
+}
+
+export function setListeningQuestionMode(enabled: boolean) {
+  if (enabled === question.enabled) return
+  discardSentence ||= openUtterance() !== undefined
+  clearConversation()
+  question.enabled = enabled
+  publishQuestion()
+}
+
+/** A final sentence may have arrived while capture temporarily deferred automatic answers. */
+function resumeListeningAnswer() {
+  const pending = questionTranscriptRevision > answeredQuestionRevision
+  if (waitingCard() || (settings.conversationHintMode === 'auto' && pending)) {
+    requestListeningAnswer('auto')
+  }
+}
+
+export async function captureListeningQuestion(
+  capture: () => Promise<string | null | void> = takeScreenshot
+): Promise<void> {
+  if (!question.enabled || question.capturing) return
+  const generation = ++captureGeneration
+  question.capturing = true
+  publishQuestion()
+  try {
+    const image = await capture()
+    if (generation !== captureGeneration) return
+    question.capturing = false
+    if (image) {
+      stopHints()
+      question.image = image
+    }
+    publishQuestion()
+    if (!image) {
+      if (capture === takeScreenshot)
+        send('conversation-notice', '未能截取题目，请重试或使用框选题目')
+      resumeListeningAnswer()
+      return
+    }
+    if (settings.conversationHintMode === 'auto') requestListeningAnswer('auto')
+  } catch (error) {
+    if (generation !== captureGeneration) return
+    question.capturing = false
+    publishQuestion()
+    send('conversation-notice', `截取题目失败：${extractErrorMessage(error)}`)
+    resumeListeningAnswer()
+  }
 }
 
 function getSnapshot(): ConversationSnapshot {
   return {
     utterances: utterances.map((u) => ({ ...u })),
     hints: hints.map((card) => ({ ...card })),
-    listening: isTranscriptionRunning('conversation')
+    listening: isTranscriptionRunning('conversation'),
+    question: { ...question }
   }
 }
 
@@ -406,6 +535,7 @@ onConversationSentence(handleSentence)
 
 // Stopping mid-sentence keeps what was heard: the recogniser will not finish it now
 onTranscriptionEnd(() => {
+  discardSentence = false
   const open = openUtterance()
   if (!open) return
   open.final = true
@@ -438,3 +568,11 @@ ipcMain.handle('conversation:get-snapshot', () => getSnapshot())
 ipcMain.handle('conversation:request-hint', () => requestHint())
 ipcMain.handle('conversation:stop-hints', () => stopHints())
 ipcMain.handle('conversation:clear', () => clearConversation())
+ipcMain.handle('conversation:set-question-mode', (_event, enabled: boolean) => {
+  setListeningQuestionMode(enabled === true)
+})
+ipcMain.handle('conversation:next-question', () => {
+  if (!question.enabled) return
+  clearConversation()
+  return captureListeningQuestion()
+})

@@ -1,0 +1,364 @@
+const assert = require('node:assert/strict')
+const test = require('node:test')
+const load = require('./load-source.cjs')
+
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+function fixture() {
+  const handlers = new Map()
+  const calls = []
+  const events = []
+  let sentence, ended
+  let capture = async () => 'question-image'
+  let pick = async () => 'region-image'
+  let running = true
+  let stream = async function* () {
+    yield { kind: 'text', delta: 'B. By train' }
+  }
+  const settings = { conversationHintMode: 'auto', conversationMinChars: 4 }
+  const profiles = {
+    screenshot: { apiKey: 'fixture-vision-key', vision: true },
+    conversation: { apiKey: 'fixture-text-key' }
+  }
+  const record = (mode) => (messages, signal, query) => {
+    calls.push({ mode, messages, signal, query })
+    return stream(signal)
+  }
+  const previousWindow = global.mainWindow
+  global.mainWindow = {
+    isDestroyed: () => false,
+    webContents: { send: (channel, ...args) => events.push([channel, ...args]) }
+  }
+  const api = load('src/main/conversation.ts', {
+    electron: { app: { on: () => {} }, ipcMain: { handle: (name, fn) => handlers.set(name, fn) } },
+    './ai': { getHintStream: record('conversation'), getSolutionStream: record('screenshot') },
+    './take-screenshot': { takeScreenshot: () => capture() },
+    './settings': {
+      settings,
+      getModeProfile: (mode) => profiles[mode],
+      onSettingsChanged: () => {}
+    },
+    './save-conversation': { saveConversation: async () => {}, saveConversationSync: () => {} },
+    './transcription': {
+      isTranscriptionRunning: () => running,
+      onConversationSentence: (fn) => {
+        sentence = fn
+      },
+      onTranscriptionEnd: (fn) => {
+        ended = fn
+      }
+    },
+    './mobile-sync': { markMobileDirty: () => {}, registerMobileSource: () => {} }
+  })
+  return {
+    api,
+    calls,
+    events,
+    settings,
+    profiles,
+    invoke: (name, ...args) => handlers.get(name)(null, ...args),
+    snapshot: () => handlers.get('conversation:get-snapshot')(),
+    sentence: (text, final = true) => sentence(text, final),
+    end: () => {
+      running = false
+      ended()
+    },
+    capture: (fn) => {
+      capture = fn
+    },
+    pick: (fn) => {
+      pick = fn
+    },
+    captureRegion: () => api.captureListeningQuestion(() => pick()),
+    stream: (fn) => {
+      stream = fn
+    },
+    close: () => {
+      api.clearConversation()
+      global.mainWindow = previousWindow
+    }
+  }
+}
+
+test('ordinary conversation continues to use text-only hints and its own profile', async () => {
+  const f = fixture()
+  try {
+    f.sentence('How do you design a reliable service?')
+    await settle()
+    assert.equal(f.calls[0].mode, 'conversation')
+    assert.equal(typeof f.calls[0].messages[0].content, 'string')
+    assert.equal(f.snapshot().question.enabled, false)
+  } finally {
+    f.close()
+  }
+})
+
+test('audio heard before capturing is combined with the image through the screenshot API', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.sentence('She will travel by train tomorrow.')
+    assert.equal(f.calls.length, 0)
+    await f.api.captureListeningQuestion()
+    await settle()
+    assert.equal(f.calls[0].mode, 'screenshot')
+    const [image, text] = f.calls[0].messages[0].content
+    assert.deepEqual(image, { type: 'image', image: 'data:image/png;base64,question-image' })
+    assert.match(text.text, /She will travel by train tomorrow/)
+    assert.equal(f.snapshot().hints[0].status, 'done')
+    assert.equal(f.snapshot().listening, true)
+  } finally {
+    f.close()
+  }
+})
+
+test('one question keeps all its sentences and updates one answer card', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    assert.equal(f.calls.length, 0)
+    for (let n = 0; n < 25; n++) {
+      f.sentence(`Listening passage sentence ${n}.`)
+      await settle()
+    }
+    assert.equal(f.snapshot().hints.length, 1)
+    const text = f.calls.at(-1).messages[0].content[1].text
+    assert.match(text, /sentence 0\./)
+    assert.match(text, /sentence 24\./)
+    assert.equal(f.snapshot().hints[0].toId, 25)
+  } finally {
+    f.close()
+  }
+})
+
+test('manual mode waits for the hint action, including while a sentence is partial', async () => {
+  const f = fixture()
+  try {
+    f.settings.conversationHintMode = 'manual'
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.sentence('The train leaves at', false)
+    assert.equal(f.calls.length, 0)
+    f.api.requestHint()
+    await settle()
+    assert.match(f.calls[0].messages[0].content[1].text, /The train leaves at/)
+    assert.equal(f.snapshot().hints[0].source, 'manual')
+  } finally {
+    f.close()
+  }
+})
+
+test('next question drops old image, text, unfinished speech and in-flight answer', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.stream(async function* (signal) {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      yield { kind: 'text', delta: 'stale answer' }
+    })
+    f.sentence('Old question is about trains.')
+    const old = f.calls.at(-1)
+    f.sentence('Old sentence still growing', false)
+    f.capture(async () => 'next-image')
+    await f.invoke('conversation:next-question')
+    f.sentence('Tail of old sentence', true)
+    f.stream(async function* () {
+      yield { kind: 'text', delta: 'A. On Monday' }
+    })
+    f.sentence('New question is about Monday.')
+    await settle()
+    assert.equal(old.signal.aborted, true)
+    const message = f.calls.at(-1).messages[0].content
+    assert.equal(message[0].image, 'data:image/png;base64,next-image')
+    assert.doesNotMatch(message[1].text, /Old|Tail/)
+    assert.match(message[1].text, /Monday/)
+    assert.equal(f.snapshot().hints[0].text, 'A. On Monday')
+    assert.equal(f.snapshot().listening, true)
+  } finally {
+    f.close()
+  }
+})
+
+test('cancelled region pick retains the previous question and has no extra API call', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.pick(async () => null)
+    await f.captureRegion()
+    assert.equal(f.snapshot().question.image, 'question-image')
+    assert.equal(f.snapshot().question.capturing, false)
+    assert.equal(f.calls.length, 0)
+  } finally {
+    f.close()
+  }
+})
+
+test('clear and stop invalidate screenshots which finish later', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    for (const stop of [() => f.api.stopHints(), () => f.api.clearConversation()]) {
+      let finish
+      f.capture(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          })
+      )
+      const pending = f.api.captureListeningQuestion()
+      assert.equal(f.snapshot().question.capturing, true)
+      stop()
+      finish('stale-image')
+      await pending
+      assert.equal(f.snapshot().question.image, null)
+      assert.equal(f.snapshot().question.capturing, false)
+    }
+  } finally {
+    f.close()
+  }
+})
+
+test('a cancelled recapture leaves the current answer streaming', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.stream(async function* (signal) {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      yield { kind: 'text', delta: 'late cancelled chunk' }
+    })
+    f.sentence('The answer is about a train.')
+    const current = f.calls.at(-1)
+    f.pick(async () => null)
+    await f.captureRegion()
+    assert.equal(current.signal.aborted, false)
+    assert.equal(f.snapshot().hints[0].status, 'streaming')
+    assert.equal(f.snapshot().question.image, 'question-image')
+  } finally {
+    f.close()
+  }
+})
+
+test('sentences finalized during a cancelled or failed recapture still update the answer', async () => {
+  for (const fails of [false, true]) {
+    const f = fixture()
+    try {
+      f.api.setListeningQuestionMode(true)
+      await f.api.captureListeningQuestion()
+      f.sentence('The first part of the passage.')
+      await settle()
+      let finish
+      const pending = f.api.captureListeningQuestion(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => (fails ? reject(new Error('fixture capture failure')) : resolve(null))
+          })
+      )
+      f.sentence('The final part says train.')
+      assert.equal(f.calls.length, 1)
+      finish()
+      await pending
+      await settle()
+      assert.equal(f.calls.length, 2)
+      assert.match(f.calls.at(-1).messages[0].content[1].text, /final part says train/)
+      assert.equal(f.snapshot().question.image, 'question-image')
+    } finally {
+      f.close()
+    }
+  }
+})
+
+test('an automatic answer withdrawn for more speech resumes after switching to manual', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.stream(async function* (signal) {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      yield { kind: 'text', delta: 'late withdrawn chunk' }
+    })
+    f.sentence('The train leaves soon.')
+    f.sentence('There is more to say', false)
+    assert.equal(f.snapshot().hints[0].status, 'waiting')
+    f.settings.conversationHintMode = 'manual'
+    f.stream(async function* () {
+      yield { kind: 'text', delta: 'B' }
+    })
+    f.sentence('Yes.', true)
+    await settle()
+    assert.equal(f.snapshot().hints[0].status, 'done')
+    assert.equal(f.snapshot().hints[0].text, 'B')
+  } finally {
+    f.close()
+  }
+})
+
+test('finalizing the same partial sentence during a cancelled recapture refreshes its answer', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.sentence('She will go by', false)
+    await f.api.captureListeningQuestion()
+    await settle()
+    let finish
+    const pending = f.api.captureListeningQuestion(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    f.sentence('She will go by train tomorrow.', true)
+    finish(null)
+    await pending
+    await settle()
+    assert.equal(f.calls.length, 2)
+    assert.match(f.calls.at(-1).messages[0].content[1].text, /train tomorrow/)
+  } finally {
+    f.close()
+  }
+})
+
+test('capture failures are visible and unsupported vision profiles never receive images', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    f.capture(async () => undefined)
+    await f.api.captureListeningQuestion()
+    assert(
+      f.events.some(
+        ([channel, text]) => channel === 'conversation-notice' && text.includes('未能截取')
+      )
+    )
+    f.capture(async () => 'question-image')
+    f.profiles.screenshot.vision = false
+    await f.api.captureListeningQuestion()
+    f.sentence('She will take the train.')
+    await settle()
+    assert.equal(f.calls.length, 0)
+    assert.equal(f.snapshot().hints[0].status, 'error')
+    assert.match(f.snapshot().hints[0].error, /截图模式/)
+  } finally {
+    f.close()
+  }
+})
+
+test('turning listening questions off restores ordinary text hints', async () => {
+  const f = fixture()
+  try {
+    f.api.setListeningQuestionMode(true)
+    await f.api.captureListeningQuestion()
+    f.sentence('By train.')
+    await settle()
+    f.api.setListeningQuestionMode(false)
+    f.sentence('Tell me about yourself.')
+    await settle()
+    assert.equal(f.calls.at(-1).mode, 'conversation')
+    assert.equal(f.snapshot().question.image, null)
+    assert.equal(f.snapshot().hints.length, 1)
+  } finally {
+    f.close()
+  }
+})

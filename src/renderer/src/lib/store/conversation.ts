@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import type { ConversationSnapshot, HintCard, Utterance } from '../../../../shared/conversation'
+import type {
+  ConversationSnapshot,
+  HintCard,
+  Utterance,
+  ListeningQuestion
+} from '../../../../shared/conversation'
 
 /**
  * 对话模式's page state: a copy of what main holds (see main conversation.ts),
@@ -11,6 +16,7 @@ interface ConversationState {
   errorMessage: string | null
   /** The hint whose sentences are highlighted in the transcript */
   focusedHintId: number | null
+  question: ListeningQuestion
 }
 
 interface ConversationStore extends ConversationState {
@@ -23,6 +29,7 @@ interface ConversationStore extends ConversationState {
   clear: () => void
   setErrorMessage: (message: string | null) => void
   setFocusedHintId: (id: number | null) => void
+  setQuestion: (question: ListeningQuestion) => void
 }
 
 export const useConversationStore = create<ConversationStore>()((set) => ({
@@ -30,7 +37,9 @@ export const useConversationStore = create<ConversationStore>()((set) => ({
   hints: [],
   errorMessage: null,
   focusedHintId: null,
-  applySnapshot: ({ utterances, hints }) => set({ utterances, hints }),
+  question: { enabled: false, image: null, capturing: false },
+  applySnapshot: ({ utterances, hints, question }) => set({ utterances, hints, question }),
+  setQuestion: (question) => set({ question }),
   upsertUtterance: (utterance) =>
     set((state) => {
       const index = state.utterances.findIndex((u) => u.id === utterance.id)

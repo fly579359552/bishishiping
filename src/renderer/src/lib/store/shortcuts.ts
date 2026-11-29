@@ -100,6 +100,11 @@ const defaultShortcuts: Record<string, Omit<Shortcut, 'defaultKey'>> = {
     key: `${platformAlt}+G`,
     category: 'Conversation'
   },
+  captureListeningQuestion: {
+    action: 'captureListeningQuestion',
+    key: '',
+    category: 'Conversation'
+  },
   toggleHintMode: {
     action: 'toggleHintMode',
     key: `${platformAlt}+Shift+G`,

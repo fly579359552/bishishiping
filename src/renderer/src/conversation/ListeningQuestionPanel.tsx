@@ -1,0 +1,79 @@
+import { Camera, ScanLine } from 'lucide-react'
+import { useConversationStore } from '@/lib/store/conversation'
+import { Switch } from '@/components/ui/switch'
+import { useSettingsStore } from '@/lib/store/settings'
+import { useShortcutsStore } from '@/lib/store/shortcuts'
+import ShortcutRenderer from '@/components/ShortcutRenderer'
+
+export function ListeningQuestionPanel() {
+  const question = useConversationStore((state) => state.question)
+  const model = useSettingsStore(
+    (state) => state.apiProfiles.find((profile) => profile.id === state.screenshotProfileId)?.model
+  )
+  const captureKey = useShortcutsStore((state) => state.shortcuts.captureListeningQuestion?.key)
+
+  return (
+    <section className="shrink-0 border-b border-app-border px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex cursor-pointer items-center gap-2">
+          <Switch
+            aria-label="听力题作答"
+            checked={question.enabled}
+            onCheckedChange={(enabled) => void window.api.setListeningQuestionMode(enabled)}
+          />
+          听力题作答
+        </label>
+        {!question.enabled ? (
+          <span className="text-app-muted-fg">
+            开启后结合题目截图与听力转录作答，切换会开始新对话
+          </span>
+        ) : (
+          <>
+            <button
+              className="flex cursor-pointer items-center gap-1 disabled:opacity-50"
+              disabled={question.capturing}
+              onClick={() => void window.api.captureListeningQuestion()}
+            >
+              <Camera className="size-3.5" />
+              {question.capturing ? '正在截取…' : question.image ? '重截题目' : '截取题目'}
+              {captureKey && <ShortcutRenderer shortcut={captureKey} className="text-xs" />}
+            </button>
+            <button
+              className="flex cursor-pointer items-center gap-1 disabled:opacity-50"
+              disabled={question.capturing}
+              onClick={() => void window.api.captureListeningQuestion(true)}
+            >
+              <ScanLine className="size-3.5" />
+              框选题目
+            </button>
+            <button
+              className="cursor-pointer disabled:opacity-50"
+              disabled={question.capturing}
+              onClick={() => void window.api.nextListeningQuestion()}
+            >
+              下一题
+            </button>
+            <span className="text-app-muted-fg">
+              截图模型{model ? ` · ${model}` : ' · 请先在设置中配置'}
+            </span>
+          </>
+        )}
+      </div>
+      {question.enabled && (
+        <div className="mt-2 flex items-center gap-3 text-app-muted-fg">
+          {question.image && (
+            <img
+              className="max-h-20 max-w-48 rounded border border-app-border object-contain"
+              src={`data:image/png;base64,${question.image}`}
+              alt="本题截图"
+            />
+          )}
+          <p>
+            {question.image ? '题目已就绪。' : '先截取题干和选项，再开始播放本题音频。'}
+            自动时随转录更新答案，手动时听完按「出提示」。下一题会清空本题截图与转录，监听继续。
+          </p>
+        </div>
+      )}
+    </section>
+  )
+}

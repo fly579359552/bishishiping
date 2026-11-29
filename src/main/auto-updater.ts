@@ -14,14 +14,14 @@ import type { AvailableUpdate } from '../shared/update'
  * alone: a pre-release is never offered.
  */
 
-const REPO = 'ooboqoo/shiping'
+const REPO = 'fly579359552/bishishiping'
 // The app is often left running for days, on macOS especially
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 let update: AvailableUpdate | null = null
 
 function releaseUrl(version: string): string {
-  return `https://github.com/${REPO}/releases/tag/v${version}`
+  return `https://github.com/${REPO}/releases/tag/${version}`
 }
 
 function setUpdate(next: AvailableUpdate): void {

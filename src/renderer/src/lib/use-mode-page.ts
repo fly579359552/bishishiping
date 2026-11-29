@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { useSettingsStore, type AppMode } from './store/settings'
 import { useAppStore } from './store/app'
+import { useConversationStore } from './store/conversation'
 import { thinkingTag } from './api-profiles'
 
 export const MODE_PATHS: Record<AppMode, string> = {
@@ -27,6 +28,8 @@ export function useModePage(mode: AppMode): void {
   const navigate = useNavigate()
   const opacity = useSettingsStore((state) => state.opacity)
   const syncAppState = useAppStore((state) => state.syncAppState)
+  const questionEnabled = useConversationStore((state) => state.question.enabled)
+  const profileMode = mode === 'conversation' && questionEnabled ? 'screenshot' : mode
 
   useEffect(() => {
     document.body.style.opacity = opacity.toString()
@@ -66,12 +69,14 @@ export function useModePage(mode: AppMode): void {
 
   useEffect(() => {
     window.api.onSwitchApiProfile((direction) => {
-      const profile = useSettingsStore.getState().cycleProfile(mode, direction)
+      const profile = useSettingsStore.getState().cycleProfile(profileMode, direction)
       if (!profile) {
-        toast(mode === 'screenshot' ? '没有其他能识图的配置可以切换' : '只有一个配置，无法切换')
+        toast(
+          profileMode === 'screenshot' ? '没有其他能识图的配置可以切换' : '只有一个配置，无法切换'
+        )
         return
       }
-      toast(`${MODE_NAMES[mode]}已切换到「${profile.name}」`, {
+      toast(`${MODE_NAMES[profileMode]}已切换到「${profile.name}」`, {
         description: [profile.model || '未设置模型', thinkingTag(profile)]
           .filter(Boolean)
           .join(' · '),
@@ -81,11 +86,11 @@ export function useModePage(mode: AppMode): void {
     return () => {
       window.api.removeSwitchApiProfileListener()
     }
-  }, [mode])
+  }, [profileMode])
 
   useEffect(() => {
     window.api.onCycleScene(() => {
-      const name = useSettingsStore.getState().cycleScene(mode)
+      const name = useSettingsStore.getState().cycleScene(profileMode)
       if (!name) return
       // An answer already streaming keeps the prompt it started with
       toast(`已切换到「${name}」`, { description: '下次提问生效', duration: 3000 })
@@ -93,7 +98,7 @@ export function useModePage(mode: AppMode): void {
     return () => {
       window.api.removeCycleSceneListener()
     }
-  }, [mode])
+  }, [profileMode])
 
   // Main already resent the request without the switch; this only explains why
   // the answer may be slower than the setting promises

@@ -70,6 +70,7 @@ const getShortcutDescription = (action: string) => {
     snipAppendScreenshot: '框选一块区域追加到当前对话（只截这一次）',
     pickCaptureRegion: '设置截图区域（之后只截这块）',
     generateHint: '立即出提示（没有新内容时换个说法重出）',
+    captureListeningQuestion: '截取听力题目（需在对话页开启听力题作答）',
     toggleHintMode: '切换自动/手动出提示',
     stopSolutionStream: '停止生成（解答或提示）',
     previousApiProfile: '当前模式切换到上一个 AI 配置',

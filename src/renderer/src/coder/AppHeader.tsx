@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store/app'
 import { useSettingsStore, type AppMode } from '@/lib/store/settings'
 import { MODE_NAMES, MODE_PATHS } from '@/lib/use-mode-page'
+import { useConversationStore } from '@/lib/store/conversation'
 
 const TITLES: Record<AppMode, string> = {
   screenshot: '截屏解答',
@@ -15,13 +16,16 @@ const TITLES: Record<AppMode, string> = {
 export function AppHeader({ mode }: { mode: AppMode }) {
   const navigate = useNavigate()
   const { ignoreMouse, update } = useAppStore()
+  const questionEnabled = useConversationStore((state) => state.question.enabled)
+  const profileMode = mode === 'conversation' && questionEnabled ? 'screenshot' : mode
   // A shortcut or a toolbar hover can switch either unnoticed, so both stay in view
   const model = useSettingsStore((state) => {
-    const id = mode === 'screenshot' ? state.screenshotProfileId : state.conversationProfileId
+    const id =
+      profileMode === 'screenshot' ? state.screenshotProfileId : state.conversationProfileId
     return state.apiProfiles.find((p) => p.id === id)?.model
   })
   const sceneName = useSettingsStore((state) => {
-    const id = mode === 'screenshot' ? state.activeSceneId : state.conversationSceneId
+    const id = profileMode === 'screenshot' ? state.activeSceneId : state.conversationSceneId
     return state.scenes.find((s) => s.id === id)?.name
   })
   const context = [sceneName, model].filter(Boolean).join(' · ')
@@ -78,7 +82,7 @@ export function AppHeader({ mode }: { mode: AppMode }) {
         <Button
           variant="ghost"
           className="size-8 cursor-pointer hover:opacity-50"
-          onClick={() => navigate(`/settings?tab=${mode}`)}
+          onClick={() => navigate(`/settings?tab=${profileMode}`)}
         >
           <SettingsIcon />
         </Button>

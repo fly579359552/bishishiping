@@ -111,6 +111,16 @@ export default function HelpPage() {
               可以立即出提示。详见下方常见问题。
             </p>
           </div>
+          <div className="border border-gray-400 rounded-lg p-4">
+            <h3 className="font-semibold mb-2">4. 听力题结合截图作答</h3>
+            <p className="text-sm text-gray-700">
+              在对话页开启「听力题作答」，用「截取题目」或「框选题目」保存题干和选项，
+              再开始监听并播放音频。程序用截图模式选定的图片模型，结合百炼转录更新答案。
+              手动模式可在音频播完后按「出提示」。按「下一题」会清空本题内容并截取新题，监听继续。
+              重截只替换图片并保留本题转录。切换听力题开关会开始新对话，重启应用后需要重新开启。
+              「设置 → 快捷键」可为「截取听力题目」绑定键盘组合键、鼠标中键或侧键。
+            </p>
+          </div>
         </HelpSection>
 
         {/* Keyboard Shortcuts */}

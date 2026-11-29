@@ -8,7 +8,12 @@ import type { RegionPickerData } from '../main/region-picker'
 import type { Shortcut } from '../main/shortcuts'
 import type { CaptureRegion, RegionRect } from '../shared/capture-region'
 import type { TranscriptionOptions } from '../main/transcription'
-import type { ConversationSnapshot, HintCard, Utterance } from '../shared/conversation'
+import type {
+  ConversationSnapshot,
+  HintCard,
+  Utterance,
+  ListeningQuestion
+} from '../shared/conversation'
 import type { KnowledgeDoc, KnowledgeImportResult, KnowledgePatch } from '../shared/knowledge'
 import type { ToolbarActionName, ToolbarButtons } from '../shared/toolbar'
 import type { AvailableUpdate } from '../shared/update'
@@ -363,6 +368,16 @@ const api = {
   requestHint: () => ipcRenderer.invoke('conversation:request-hint'),
   stopHints: () => ipcRenderer.invoke('conversation:stop-hints'),
   clearConversation: () => ipcRenderer.invoke('conversation:clear'),
+  setListeningQuestionMode: (enabled: boolean) =>
+    ipcRenderer.invoke('conversation:set-question-mode', enabled),
+  captureListeningQuestion: (region = false) =>
+    ipcRenderer.invoke('conversation:capture-question', region),
+  nextListeningQuestion: () => ipcRenderer.invoke('conversation:next-question'),
+  onListeningQuestion: (callback: (question: ListeningQuestion) => void) => {
+    ipcRenderer.on('conversation-question', (_event, question: ListeningQuestion) =>
+      callback(question)
+    )
+  },
   onConversationUtterance: (callback: (utterance: Utterance) => void) => {
     ipcRenderer.on('conversation-utterance', (_event, utterance: Utterance) => callback(utterance))
   },
@@ -394,6 +409,7 @@ const api = {
       'conversation-hint',
       'conversation-hint-chunk',
       'conversation-cleared',
+      'conversation-question',
       'conversation-notice',
       'toggle-hint-mode'
     ]) {

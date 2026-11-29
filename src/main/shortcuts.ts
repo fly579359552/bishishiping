@@ -29,7 +29,7 @@ import { settings, getModeProfile, onSettingsChanged } from './settings'
 import { getTranscriptionText, clearTranscriptionText } from './transcription'
 import { consumeStream, extractErrorMessage, isImageInputRefused } from './stream'
 import type { StreamChunk } from './stream'
-import { requestHint, stopHints, clearConversation } from './conversation'
+import { requestHint, stopHints, clearConversation, captureListeningQuestion } from './conversation'
 import {
   hasMobileViewers,
   markMobileDirty,
@@ -705,6 +705,9 @@ export function watchMainWindowFocus(window: BrowserWindow): void {
 }
 
 const callbacks: Record<string, () => void> = {
+  captureListeningQuestion: () => {
+    if (state.inConversationPage) void captureListeningQuestion()
+  },
   hideOrShowMainWindow: async () => {
     const mainWindow = global.mainWindow
     if (!mainWindow || mainWindow.isDestroyed()) return
@@ -990,6 +993,7 @@ const SHORTCUT_SCOPES: Record<
   appendScreenshot: { page: 'screenshot' },
   pickCaptureRegion: { page: 'any' },
   generateHint: { page: 'conversation' },
+  captureListeningQuestion: { page: 'conversation' },
   toggleHintMode: { page: 'conversation' },
   stopSolutionStream: { page: 'any' },
   previousApiProfile: { page: 'mode' },
@@ -1216,6 +1220,14 @@ ipcMain.handle('setIgnoreMouse', (_event, ignore: boolean) => {
 })
 
 ipcMain.handle('pickCaptureRegion', () => pickRegion())
+
+ipcMain.handle('conversation:capture-question', (_event, region: boolean) => {
+  const mainWindow = global.mainWindow
+  if (!mainWindow || mainWindow.isDestroyed() || !state.inConversationPage) return
+  return region === true
+    ? captureListeningQuestion(() => whilePicking(mainWindow, pickScreenshot))
+    : captureListeningQuestion()
+})
 
 ipcMain.handle('sendFollowUpQuestion', async (_event, question: string) => {
   const mainWindow = global.mainWindow

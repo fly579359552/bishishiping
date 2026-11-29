@@ -11,6 +11,7 @@ import { TranscriptPanel } from './TranscriptPanel'
 import { HintPanel } from './HintPanel'
 import { ConversationStatusBar } from './ConversationStatusBar'
 import { toggleHintMode, toggleListening } from './listening'
+import { ListeningQuestionPanel } from './ListeningQuestionPanel'
 
 /**
  * 对话模式: what the other side says on the left, the hints for it on the right.
@@ -26,6 +27,7 @@ export default function ConversationPage() {
   return (
     <div className="conversation-page flex h-screen flex-col">
       <AppHeader mode="conversation" />
+      <ListeningQuestionPanel />
       <div className="flex min-h-0 flex-1 max-[560px]:flex-col">
         {!transcriptHidden && <TranscriptPanel />}
         <HintPanel />
@@ -63,6 +65,7 @@ function useConversationEvents() {
     })
 
     window.api.onConversationUtterance((utterance) => store.upsertUtterance(utterance))
+    window.api.onListeningQuestion((question) => store.setQuestion(question))
     window.api.onConversationUtteranceRemoved((id) => store.removeUtterance(id))
     window.api.onConversationHint((card) => {
       // Main's copy already holds every chunk sent before it

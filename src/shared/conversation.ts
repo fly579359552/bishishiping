@@ -43,6 +43,14 @@ export interface ConversationSnapshot {
   hints: HintCard[]
   /** Whether speech recognition is running for this conversation */
   listening: boolean
+  question: ListeningQuestion
+}
+
+/** One listening question, kept in memory while the conversation page is away. */
+export interface ListeningQuestion {
+  enabled: boolean
+  image: string | null
+  capturing: boolean
 }
 
 /** The preset prompts tell the model to answer this when nothing needs a reply */

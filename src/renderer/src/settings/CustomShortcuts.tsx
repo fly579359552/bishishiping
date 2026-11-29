@@ -180,6 +180,11 @@ export function CustomShortcuts() {
         <div className="space-y-2">
           <h3 className="text-sm text-gray-500">对话模式</h3>
           <Shortcut
+            label="截取听力题目"
+            description="开启听力题作答后，截取当前题干与选项，结合本题转录作答"
+            shortcut="captureListeningQuestion"
+          />
+          <Shortcut
             label="出提示"
             description="立即出提示，不等对方说完；没有新内容时换个说法重出"
             shortcut="generateHint"
